@@ -8,12 +8,22 @@
   <body>
     <div class="app-shell">
       <header class="topbar">
-        <div>
-          <span class="eyebrow">Finanças Pessoais</span>
-          <h1>Controle de Gastos &amp; Investimentos</h1>
-          <p class="subtitle">
-            Compare quanto você ganha e gasta, acompanhe seus investimentos e navegue pelos meses no calendário.
-          </p>
+        <div class="topbar-left">
+          <button id="profile-box-btn" class="profile-box" type="button" title="Personalizar perfil">
+            <span id="profile-avatar" class="profile-avatar">G</span>
+            <span class="profile-info">
+              <strong id="profile-display-name">Seu Perfil</strong>
+              <small>Personalizar</small>
+            </span>
+          </button>
+
+          <div>
+            <span class="eyebrow">Finanças Pessoais</span>
+            <h1>Controle de Gastos &amp; Investimentos</h1>
+            <p class="subtitle">
+              Compare quanto você ganha e gasta, acompanhe seus investimentos e navegue pelos meses no calendário.
+            </p>
+          </div>
         </div>
         <div class="topbar-actions">
           <span id="periodo-ativo-badge" class="period-pill hidden">Dezembro de 2026</span>
@@ -22,6 +32,65 @@
           <button id="btn-logout" class="btn-danger-outline hidden" type="button">Sair</button>
         </div>
       </header>
+
+      <!-- Modal de Personalização de Perfil -->
+      <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+        <div class="card modal-card">
+          <div class="card-header">
+            <h2 id="profile-modal-title">Personalizar Perfil &amp; Página</h2>
+            <button id="btn-close-profile" class="delete-item-btn" type="button" title="Fechar">×</button>
+          </div>
+
+          <div class="profile-preview-row">
+            <span id="preview-avatar" class="profile-avatar profile-avatar-lg">G</span>
+            <div>
+              <strong id="preview-name">Seu Perfil</strong>
+              <p class="hint" style="margin:2px 0 0">Prévia da sua caixa de perfil no topo esquerdo</p>
+            </div>
+          </div>
+
+          <form id="form-profile" class="stack-form">
+            <div class="row-2">
+              <label>
+                Nome de exibição
+                <input id="prof-nome" type="text" maxlength="30" placeholder="Seu nome" />
+              </label>
+              <label>
+                Letra / Iniciais (até 2)
+                <input id="prof-letra" type="text" maxlength="2" placeholder="Ex: G, GM" />
+              </label>
+            </div>
+
+            <div>
+              <span class="picker-label">Cor de fundo da letra</span>
+              <div class="swatch-row" id="swatches-bg"></div>
+              <label class="color-custom-row">
+                <span>Ou escolha qualquer cor de fundo:</span>
+                <input id="prof-bg-color" type="color" value="#0284c7" />
+              </label>
+            </div>
+
+            <div>
+              <span class="picker-label">Cor da letra</span>
+              <div class="swatch-row" id="swatches-text"></div>
+              <label class="color-custom-row">
+                <span>Ou escolha qualquer cor da letra:</span>
+                <input id="prof-text-color" type="color" value="#ffffff" />
+              </label>
+            </div>
+
+            <div>
+              <span class="picker-label">Cor tema da página</span>
+              <div class="swatch-row" id="swatches-theme"></div>
+            </div>
+
+            <div class="row-2" style="margin-top:6px">
+              <button id="btn-reset-profile" type="button" class="btn-secondary">Restaurar padrão</button>
+              <button type="submit" class="btn-primary">Salvar Personalização</button>
+            </div>
+          </form>
+        </div>
+      </div>
 
       <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
 

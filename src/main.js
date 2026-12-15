@@ -476,6 +476,7 @@ function updateAuthUI(session) {
   if (state.user) {
     const displayName = state.user.user_metadata?.nome || state.user.email;
     userBadge.textContent = displayName;
+    applyProfileToUI(loadSavedProfile(state.user));
     authScreen.classList.add('hidden');
     authScreen.hidden = true;
     appContent.classList.remove('hidden');
@@ -1133,11 +1134,207 @@ function setupBolsa() {
   loadMarketData();
 }
 
+const BG_COLORS = [
+  '#0284c7', '#2563eb', '#7c3aed', '#db2777', '#e11d48',
+  '#ea580c', '#d97706', '#059669', '#0d9488', '#334155', '#111827', '#facc15'
+];
+
+const TEXT_COLORS = [
+  '#ffffff', '#0f172a', '#fde047', '#7dd3fc', '#6ee7b7',
+  '#fda4af', '#f9a8d4', '#cbd5e1'
+];
+
+const PAGE_THEMES = [
+  { id: 'sky', label: 'Azul', accent: '#38bdf8', strong: '#0284c7' },
+  { id: 'emerald', label: 'Esmeralda', accent: '#34d399', strong: '#059669' },
+  { id: 'violet', label: 'Roxo', accent: '#a78bfa', strong: '#7c3aed' },
+  { id: 'rose', label: 'Rosa', accent: '#fb7185', strong: '#e11d48' },
+  { id: 'amber', label: 'Dourado', accent: '#fbbf24', strong: '#d97706' }
+];
+
+const DEFAULT_PROFILE = {
+  nome: '',
+  letra: '',
+  bgColor: '#0284c7',
+  textColor: '#ffffff',
+  themeId: 'sky'
+};
+
+function loadSavedProfile(user) {
+  const key = user ? `peixe_profile_${user.id}` : 'peixe_profile_guest';
+  let local = {};
+  try {
+    local = JSON.parse(localStorage.getItem(key) || '{}');
+  } catch {
+    local = {};
+  }
+  const meta = user?.user_metadata || {};
+  return {
+    nome: local.nome || meta.nome || '',
+    letra: local.letra || meta.avatar_letra || '',
+    bgColor: local.bgColor || meta.avatar_bg || DEFAULT_PROFILE.bgColor,
+    textColor: local.textColor || meta.avatar_text || DEFAULT_PROFILE.textColor,
+    themeId: local.themeId || meta.theme_id || DEFAULT_PROFILE.themeId
+  };
+}
+
+function applyProfileToUI(profile) {
+  const displayName = profile.nome || state.user?.email?.split('@')[0] || 'Seu Perfil';
+  const letter = (profile.letra || displayName.charAt(0) || 'P').slice(0, 2).toUpperCase();
+
+  const avatarEl = document.getElementById('profile-avatar');
+  avatarEl.textContent = letter;
+  avatarEl.style.backgroundColor = profile.bgColor;
+  avatarEl.style.color = profile.textColor;
+  document.getElementById('profile-display-name').textContent = displayName;
+
+  const previewAvatar = document.getElementById('preview-avatar');
+  previewAvatar.textContent = letter;
+  previewAvatar.style.backgroundColor = profile.bgColor;
+  previewAvatar.style.color = profile.textColor;
+  document.getElementById('preview-name').textContent = displayName;
+
+  const theme = PAGE_THEMES.find((t) => t.id === profile.themeId) || PAGE_THEMES[0];
+  document.documentElement.style.setProperty('--accent', theme.accent);
+  document.documentElement.style.setProperty('--accent-strong', theme.strong);
+}
+
+function renderSwatches(containerId, colors, activeColor, onSelect) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = colors
+    .map(
+      (c) =>
+        `<button type="button" class="swatch-btn ${c.toLowerCase() === String(activeColor).toLowerCase() ? 'active' : ''}" data-color="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`
+    )
+    .join('');
+
+  container.onclick = (event) => {
+    const btn = event.target.closest('[data-color]');
+    if (!btn) return;
+    onSelect(btn.dataset.color);
+  };
+}
+
+function setupProfileCustomizer() {
+  let draft = loadSavedProfile(state.user);
+  applyProfileToUI(draft);
+
+  const modal = document.getElementById('profile-modal');
+  const openBtn = document.getElementById('profile-box-btn');
+  const closeBtn = document.getElementById('btn-close-profile');
+
+  const syncModalFields = () => {
+    document.getElementById('prof-nome').value = draft.nome;
+    document.getElementById('prof-letra').value = draft.letra;
+    document.getElementById('prof-bg-color').value = draft.bgColor;
+    document.getElementById('prof-text-color').value = draft.textColor;
+
+    renderSwatches('swatches-bg', BG_COLORS, draft.bgColor, (color) => {
+      draft.bgColor = color;
+      document.getElementById('prof-bg-color').value = color;
+      applyProfileToUI(draft);
+      syncModalFields();
+    });
+
+    renderSwatches('swatches-text', TEXT_COLORS, draft.textColor, (color) => {
+      draft.textColor = color;
+      document.getElementById('prof-text-color').value = color;
+      applyProfileToUI(draft);
+      syncModalFields();
+    });
+
+    const themeRow = document.getElementById('swatches-theme');
+    themeRow.innerHTML = PAGE_THEMES.map(
+      (t) =>
+        `<button type="button" class="chip-btn ${t.id === draft.themeId ? 'active' : ''}" data-theme-id="${t.id}" style="border-color:${t.accent}">${escapeHtml(t.label)}</button>`
+    ).join('');
+    themeRow.onclick = (event) => {
+      const btn = event.target.closest('[data-theme-id]');
+      if (!btn) return;
+      draft.themeId = btn.dataset.themeId;
+      applyProfileToUI(draft);
+      syncModalFields();
+    };
+  };
+
+  openBtn.addEventListener('click', () => {
+    draft = loadSavedProfile(state.user);
+    syncModalFields();
+    modal.classList.remove('hidden');
+  });
+
+  closeBtn.addEventListener('click', () => {
+    applyProfileToUI(loadSavedProfile(state.user));
+    modal.classList.add('hidden');
+  });
+
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) {
+      applyProfileToUI(loadSavedProfile(state.user));
+      modal.classList.add('hidden');
+    }
+  });
+
+  document.getElementById('prof-nome').addEventListener('input', (e) => {
+    draft.nome = e.target.value;
+    applyProfileToUI(draft);
+  });
+
+  document.getElementById('prof-letra').addEventListener('input', (e) => {
+    draft.letra = e.target.value.toUpperCase();
+    applyProfileToUI(draft);
+  });
+
+  document.getElementById('prof-bg-color').addEventListener('input', (e) => {
+    draft.bgColor = e.target.value;
+    applyProfileToUI(draft);
+    syncModalFields();
+  });
+
+  document.getElementById('prof-text-color').addEventListener('input', (e) => {
+    draft.textColor = e.target.value;
+    applyProfileToUI(draft);
+    syncModalFields();
+  });
+
+  document.getElementById('btn-reset-profile').addEventListener('click', () => {
+    draft = { ...DEFAULT_PROFILE, nome: state.user?.user_metadata?.nome || '' };
+    applyProfileToUI(draft);
+    syncModalFields();
+  });
+
+  document.getElementById('form-profile').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const key = state.user ? `peixe_profile_${state.user.id}` : 'peixe_profile_guest';
+    localStorage.setItem(key, JSON.stringify(draft));
+    applyProfileToUI(draft);
+
+    if (state.user) {
+      await supabase.auth.updateUser({
+        data: {
+          nome: draft.nome || state.user.user_metadata?.nome || '',
+          avatar_letra: draft.letra,
+          avatar_bg: draft.bgColor,
+          avatar_text: draft.textColor,
+          theme_id: draft.themeId
+        }
+      });
+      const displayName = draft.nome || state.user.email;
+      document.getElementById('user-badge').textContent = displayName;
+    }
+
+    modal.classList.add('hidden');
+    showBanner('Personalização do perfil salva!', 'success');
+  });
+}
+
 setupTabs();
 setupQuickExpenses();
 setupActions();
 setupAuth();
+setupProfileCustomizer();
 
 supabase.auth.getSession().then(({ data }) => {
   updateAuthUI(data.session);
+  applyProfileToUI(loadSavedProfile(data.session?.user));
 });
