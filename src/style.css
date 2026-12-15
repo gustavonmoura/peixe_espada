@@ -750,3 +750,33 @@ select:focus {
   border-color: var(--accent);
   font-weight: 600;
 }
+
+
+/* Autenticação por usuário */
+.user-pill {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #a7f3d0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.auth-wrapper {
+  display: flex;
+  justify-content: center;
+  padding: 28px 0 48px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 18px;
+}

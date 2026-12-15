@@ -19,6 +19,7 @@ const now = new Date();
 const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
 const state = {
+  user: null,
   gastos: [],
   receitas: [],
   investimentos: [],
@@ -412,6 +413,8 @@ function renderAll() {
 }
 
 async function loadAllData() {
+  if (!state.user) return;
+
   const [gastosRes, receitasRes, invRes] = await Promise.all([
     supabase.from('gastos').select('*').order('data_gasto', { ascending: false }).order('id', { ascending: false }),
     supabase.from('receitas').select('*').order('data_receita', { ascending: false }).order('id', { ascending: false }),
@@ -438,11 +441,12 @@ async function loadAllData() {
 }
 
 async function resetTable(table, label) {
+  if (!state.user) return;
   const confirmed = window.confirm(`Tem certeza que deseja zerar todos os registros de ${label}? Esta ação não pode ser desfeita.`);
   if (!confirmed) return;
 
   hideBanner();
-  const { error } = await supabase.from(table).delete().gt('id', 0);
+  const { error } = await supabase.from(table).delete().eq('user_id', state.user.id);
   if (error) {
     showBanner(`Erro ao zerar ${label}: ${error.message}`, 'error');
     return;
@@ -450,6 +454,128 @@ async function resetTable(table, label) {
 
   showBanner(`Todos os registros de ${label} foram zerados!`, 'success');
   await loadAllData();
+}
+
+function updateAuthUI(session) {
+  state.user = session?.user ?? null;
+
+  const authScreen = document.getElementById('auth-screen');
+  const appContent = document.getElementById('app-content');
+  const periodBadge = document.getElementById('periodo-ativo-badge');
+  const userBadge = document.getElementById('user-badge');
+  const refreshBtn = document.getElementById('btn-refresh');
+  const logoutBtn = document.getElementById('btn-logout');
+
+  if (state.user) {
+    const displayName = state.user.user_metadata?.nome || state.user.email;
+    userBadge.textContent = displayName;
+    authScreen.classList.add('hidden');
+    appContent.classList.remove('hidden');
+    periodBadge.classList.remove('hidden');
+    userBadge.classList.remove('hidden');
+    refreshBtn.classList.remove('hidden');
+    logoutBtn.classList.remove('hidden');
+    loadAllData();
+  } else {
+    state.gastos = [];
+    state.receitas = [];
+    state.investimentos = [];
+    authScreen.classList.remove('hidden');
+    appContent.classList.add('hidden');
+    periodBadge.classList.add('hidden');
+    userBadge.classList.add('hidden');
+    refreshBtn.classList.add('hidden');
+    logoutBtn.classList.add('hidden');
+  }
+}
+
+function setupAuth() {
+  const tabLogin = document.getElementById('auth-tab-login');
+  const tabSignup = document.getElementById('auth-tab-signup');
+  const formLogin = document.getElementById('form-login');
+  const formSignup = document.getElementById('form-signup');
+
+  tabLogin.addEventListener('click', () => {
+    tabLogin.classList.add('active');
+    tabSignup.classList.remove('active');
+    formLogin.classList.remove('hidden');
+    formSignup.classList.add('hidden');
+    hideBanner();
+  });
+
+  tabSignup.addEventListener('click', () => {
+    tabSignup.classList.add('active');
+    tabLogin.classList.remove('active');
+    formSignup.classList.remove('hidden');
+    formLogin.classList.add('hidden');
+    hideBanner();
+  });
+
+  formLogin.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submitBtn = formLogin.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    hideBanner();
+
+    const email = document.getElementById('login-email').value.trim();
+    const password = document.getElementById('login-password').value;
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    submitBtn.disabled = false;
+
+    if (error) {
+      showBanner(`Erro ao entrar: ${error.message}`, 'error');
+      return;
+    }
+
+    formLogin.reset();
+    showBanner('Login realizado com sucesso!', 'success');
+  });
+
+  formSignup.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submitBtn = formSignup.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    hideBanner();
+
+    const nome = document.getElementById('signup-nome').value.trim();
+    const email = document.getElementById('signup-email').value.trim();
+    const password = document.getElementById('signup-password').value;
+
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { nome } }
+    });
+    submitBtn.disabled = false;
+
+    if (error) {
+      showBanner(`Erro ao criar conta: ${error.message}`, 'error');
+      return;
+    }
+
+    formSignup.reset();
+    if (data.session) {
+      showBanner('Conta criada e acesso liberado!', 'success');
+    } else {
+      showBanner('Conta criada! Verifique seu e-mail para confirmar o cadastro antes de entrar.', 'success');
+      tabLogin.click();
+    }
+  });
+
+  document.getElementById('btn-logout').addEventListener('click', async () => {
+    hideBanner();
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      showBanner(`Erro ao sair: ${error.message}`, 'error');
+      return;
+    }
+    showBanner('Você saiu da sua conta.', 'success');
+  });
+
+  supabase.auth.onAuthStateChange((_event, session) => {
+    updateAuthUI(session);
+  });
 }
 
 function setupActions() {
@@ -465,6 +591,7 @@ function setupActions() {
     hideBanner();
 
     const payload = {
+      user_id: state.user.id,
       descricao: document.getElementById('gasto-descricao').value.trim(),
       categoria: document.getElementById('gasto-categoria').value,
       valor: Number(document.getElementById('gasto-valor').value),
@@ -495,6 +622,7 @@ function setupActions() {
     hideBanner();
 
     const payload = {
+      user_id: state.user.id,
       descricao: document.getElementById('receita-descricao').value.trim(),
       categoria: document.getElementById('receita-categoria').value,
       valor: Number(document.getElementById('receita-valor').value),
@@ -528,6 +656,7 @@ function setupActions() {
     const valorAtual = valorAtualRaw === '' ? valorAportado : Number(valorAtualRaw);
 
     const payload = {
+      user_id: state.user.id,
       ativo: document.getElementById('inv-ativo').value.trim(),
       tipo: document.getElementById('inv-tipo').value,
       corretora: document.getElementById('inv-corretora').value.trim(),
@@ -636,4 +765,8 @@ function setupActions() {
 setupTabs();
 setupQuickExpenses();
 setupActions();
-loadAllData();
+setupAuth();
+
+supabase.auth.getSession().then(({ data }) => {
+  updateAuthUI(data.session);
+});

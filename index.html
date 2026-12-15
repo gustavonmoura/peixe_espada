@@ -16,12 +16,58 @@
           </p>
         </div>
         <div class="topbar-actions">
-          <span id="periodo-ativo-badge" class="period-pill">Dezembro de 2026</span>
-          <button id="btn-refresh" class="btn-secondary" type="button">Atualizar dados</button>
+          <span id="periodo-ativo-badge" class="period-pill hidden">Dezembro de 2026</span>
+          <span id="user-badge" class="user-pill hidden"></span>
+          <button id="btn-refresh" class="btn-secondary hidden" type="button">Atualizar dados</button>
+          <button id="btn-logout" class="btn-danger-outline hidden" type="button">Sair</button>
         </div>
       </header>
 
       <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <!-- Tela de Login / Cadastro -->
+      <section id="auth-screen" class="auth-wrapper">
+        <div class="card auth-card">
+          <div class="auth-tabs">
+            <button id="auth-tab-login" class="tab-btn active" type="button">Entrar</button>
+            <button id="auth-tab-signup" class="tab-btn" type="button">Criar Conta</button>
+          </div>
+
+          <form id="form-login" class="stack-form">
+            <h2>Acesse sua conta</h2>
+            <p class="hint">Cada pessoa tem seu próprio espaço privado de gastos, ganhos e investimentos.</p>
+            <label>
+              E-mail
+              <input id="login-email" type="email" placeholder="seu@email.com" required autocomplete="email" />
+            </label>
+            <label>
+              Senha
+              <input id="login-password" type="password" placeholder="Sua senha" required autocomplete="current-password" />
+            </label>
+            <button type="submit" class="btn-primary">Entrar</button>
+          </form>
+
+          <form id="form-signup" class="stack-form hidden">
+            <h2>Criar nova conta</h2>
+            <p class="hint">Crie seu acesso individual com e-mail e senha (mínimo 6 caracteres).</p>
+            <label>
+              Nome
+              <input id="signup-nome" type="text" placeholder="Seu nome" required autocomplete="name" />
+            </label>
+            <label>
+              E-mail
+              <input id="signup-email" type="email" placeholder="seu@email.com" required autocomplete="email" />
+            </label>
+            <label>
+              Senha
+              <input id="signup-password" type="password" minlength="6" placeholder="Mínimo 6 caracteres" required autocomplete="new-password" />
+            </label>
+            <button type="submit" class="btn-primary">Criar minha conta</button>
+          </form>
+        </div>
+      </section>
+
+      <div id="app-content" class="hidden">
 
       <!-- Resumo Financeiro: Ganhos vs Gastos + Investimentos -->
       <section class="summary-grid" aria-label="Resumo financeiro">
@@ -374,6 +420,7 @@
             </div>
           </div>
         </aside>
+      </div>
       </div>
     </div>
 
