@@ -10,9 +10,21 @@ const PRINCIPAIS_GASTOS = [
   { label: 'Assinaturas / Lazer', descricao: 'Streaming e lazer', categoria: 'Lazer', pagamento: 'Cartão de Crédito', recorrente: true }
 ];
 
+const MESES_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+];
+
+const now = new Date();
+const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
 const state = {
   gastos: [],
-  investimentos: []
+  receitas: [],
+  investimentos: [],
+  viewMonth: currentYearMonth, // YYYY-MM usado para desenhar o calendário
+  showAllMonths: false,
+  selectedDay: null // YYYY-MM-DD ou null
 };
 
 const formatCurrency = (value) =>
@@ -22,6 +34,11 @@ const formatDate = (isoDate) => {
   if (!isoDate) return '—';
   const [year, month, day] = String(isoDate).split('-');
   return year && month && day ? `${day}/${month}/${year}` : isoDate;
+};
+
+const formatMonthLabel = (ym) => {
+  const [y, m] = ym.split('-').map(Number);
+  return `${MESES_PT[m - 1]} ${y}`;
 };
 
 const escapeHtml = (value) =>
@@ -34,6 +51,27 @@ const escapeHtml = (value) =>
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
+function shiftYearMonth(ym, delta) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function matchesPeriod(isoDate) {
+  if (!isoDate) return false;
+  if (state.selectedDay) return isoDate === state.selectedDay;
+  if (state.showAllMonths) return true;
+  return isoDate.startsWith(state.viewMonth);
+}
+
+function getScopedData() {
+  return {
+    gastos: state.gastos.filter((g) => matchesPeriod(g.data_gasto)),
+    receitas: state.receitas.filter((r) => matchesPeriod(r.data_receita)),
+    investimentos: state.investimentos.filter((i) => matchesPeriod(i.data_aporte))
+  };
+}
+
 function showBanner(message, type = 'success') {
   const banner = document.getElementById('status-banner');
   banner.textContent = message;
@@ -41,8 +79,7 @@ function showBanner(message, type = 'success') {
 }
 
 function hideBanner() {
-  const banner = document.getElementById('status-banner');
-  banner.className = 'banner hidden';
+  document.getElementById('status-banner').className = 'banner hidden';
 }
 
 function setupTabs() {
@@ -79,35 +116,67 @@ function setupQuickExpenses() {
 }
 
 function renderSummary() {
-  const totalGastos = state.gastos.reduce((acc, g) => acc + Number(g.valor || 0), 0);
-  const totalAportado = state.investimentos.reduce((acc, i) => acc + Number(i.valor_aportado || 0), 0);
-  const totalAtual = state.investimentos.reduce((acc, i) => acc + Number(i.valor_atual || 0), 0);
+  const scoped = getScopedData();
+  const totalGanhos = scoped.receitas.reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const totalGastos = scoped.gastos.reduce((acc, g) => acc + Number(g.valor || 0), 0);
+  const saldo = totalGanhos - totalGastos;
+
+  const totalAportado = scoped.investimentos.reduce((acc, i) => acc + Number(i.valor_aportado || 0), 0);
+  const totalAtual = scoped.investimentos.reduce((acc, i) => acc + Number(i.valor_atual || 0), 0);
+
+  const periodLabel = state.selectedDay
+    ? `Dia ${formatDate(state.selectedDay)}`
+    : state.showAllMonths
+      ? 'Todos os meses'
+      : formatMonthLabel(state.viewMonth);
+  document.getElementById('periodo-ativo-badge').textContent = periodLabel;
+
+  document.getElementById('kpi-total-ganhos').textContent = formatCurrency(totalGanhos);
+  document.getElementById('kpi-ganhos-meta').textContent = `${scoped.receitas.length} receita(s)`;
 
   document.getElementById('kpi-total-gastos').textContent = formatCurrency(totalGastos);
-  document.getElementById('kpi-gastos-meta').textContent = `${state.gastos.length} lançamento(s)`;
+  document.getElementById('kpi-gastos-meta').textContent = `${scoped.gastos.length} lançamento(s)`;
 
-  const byCategory = state.gastos.reduce((acc, g) => {
-    acc[g.categoria] = (acc[g.categoria] || 0) + Number(g.valor || 0);
-    return acc;
-  }, {});
-  const topCategory = Object.entries(byCategory).sort((a, b) => b[1] - a[1])[0];
+  const saldoEl = document.getElementById('kpi-saldo-mensal');
+  saldoEl.textContent = formatCurrency(saldo);
+  saldoEl.className = `kpi-value ${saldo >= 0 ? 'positive' : 'negative'}`;
 
-  document.getElementById('kpi-top-categoria').textContent = topCategory ? topCategory[0] : '—';
-  document.getElementById('kpi-top-categoria-valor').textContent = topCategory
-    ? `${formatCurrency(topCategory[1])} (${totalGastos > 0 ? ((topCategory[1] / totalGastos) * 100).toFixed(1) : 0}%)`
-    : 'Sem registros ainda';
+  const comprometimento = totalGanhos > 0 ? (totalGastos / totalGanhos) * 100 : 0;
+  document.getElementById('kpi-comprometimento').textContent =
+    totalGanhos > 0
+      ? `${comprometimento.toFixed(1)}% da renda gasta`
+      : 'Cadastre seus ganhos para comparar';
 
-  document.getElementById('kpi-total-aportado').textContent = formatCurrency(totalAportado);
-  document.getElementById('kpi-investimentos-meta').textContent = `${state.investimentos.length} ativo(s)`;
-
-  const diff = totalAtual - totalAportado;
-  const pct = totalAportado > 0 ? (diff / totalAportado) * 100 : 0;
+  const diffInv = totalAtual - totalAportado;
+  const pctInv = totalAportado > 0 ? (diffInv / totalAportado) * 100 : 0;
   const patrimonioEl = document.getElementById('kpi-patrimonio-atual');
   patrimonioEl.textContent = formatCurrency(totalAtual);
-  patrimonioEl.className = `kpi-value ${diff >= 0 ? 'positive' : 'negative'}`;
+  patrimonioEl.className = `kpi-value ${diffInv >= 0 ? 'positive' : 'negative'}`;
 
-  const signal = diff >= 0 ? '+' : '';
-  document.getElementById('kpi-rentabilidade').textContent = `Resultado: ${signal}${formatCurrency(diff)} (${signal}${pct.toFixed(2)}%)`;
+  const signalInv = diffInv >= 0 ? '+' : '';
+  document.getElementById('kpi-rentabilidade').textContent =
+    `Aportado: ${formatCurrency(totalAportado)} (${signalInv}${pctInv.toFixed(2)}%)`;
+
+  // Barra comparativa Ganhos vs Gastos
+  document.getElementById('comparison-subtitle').textContent = `Comparativo em: ${periodLabel}`;
+  const barPct = totalGanhos > 0 ? Math.min((totalGastos / totalGanhos) * 100, 100) : totalGastos > 0 ? 100 : 0;
+  document.getElementById('comparison-bar-gastos').style.width = `${barPct}%`;
+
+  const statusBadge = document.getElementById('comparison-status');
+  if (totalGanhos === 0 && totalGastos === 0) {
+    statusBadge.textContent = 'Sem movimentações';
+    statusBadge.className = 'comparison-badge';
+  } else if (saldo >= 0) {
+    statusBadge.textContent = 'Superávit (no azul)';
+    statusBadge.className = 'comparison-badge positive';
+  } else {
+    statusBadge.textContent = 'Déficit (gastando mais que ganha)';
+    statusBadge.className = 'comparison-badge negative';
+  }
+
+  document.getElementById('legend-gastos').textContent = `Gastos: ${formatCurrency(totalGastos)}`;
+  document.getElementById('legend-sobra').textContent =
+    saldo >= 0 ? `Sobra / Economia: ${formatCurrency(saldo)}` : `Excedente gasto: ${formatCurrency(Math.abs(saldo))}`;
 }
 
 function renderBreakdown(containerId, itemsMap, total, isInvestment = false) {
@@ -115,7 +184,7 @@ function renderBreakdown(containerId, itemsMap, total, isInvestment = false) {
   const entries = Object.entries(itemsMap).sort((a, b) => b[1] - a[1]);
 
   if (!entries.length) {
-    container.innerHTML = '<p class="empty-state">Nenhum registro cadastrado ainda.</p>';
+    container.innerHTML = '<p class="empty-state">Nenhum registro no período selecionado.</p>';
     return;
   }
 
@@ -138,14 +207,12 @@ function renderBreakdown(containerId, itemsMap, total, isInvestment = false) {
 }
 
 function renderGastos() {
+  const scoped = getScopedData().gastos;
   const filterValue = document.getElementById('filtro-categoria').value;
-  const filtered =
-    filterValue === 'Todas'
-      ? state.gastos
-      : state.gastos.filter((item) => item.categoria === filterValue);
+  const filtered = filterValue === 'Todas' ? scoped : scoped.filter((item) => item.categoria === filterValue);
 
-  const totalGastos = state.gastos.reduce((acc, g) => acc + Number(g.valor || 0), 0);
-  const byCategory = state.gastos.reduce((acc, g) => {
+  const totalGastos = scoped.reduce((acc, g) => acc + Number(g.valor || 0), 0);
+  const byCategory = scoped.reduce((acc, g) => {
     acc[g.categoria] = (acc[g.categoria] || 0) + Number(g.valor || 0);
     return acc;
   }, {});
@@ -153,7 +220,7 @@ function renderGastos() {
 
   const listEl = document.getElementById('lista-gastos');
   if (!filtered.length) {
-    listEl.innerHTML = '<p class="empty-state">Nenhum gasto encontrado para este filtro.</p>';
+    listEl.innerHTML = '<p class="empty-state">Nenhum gasto encontrado para este período/filtro.</p>';
     return;
   }
 
@@ -170,8 +237,44 @@ function renderGastos() {
             <span>• ${escapeHtml(formatDate(g.data_gasto))}</span>
           </div>
         </div>
-        <div class="record-amount">
-          <strong class="negative">-${formatCurrency(g.valor)}</strong>
+        <div class="record-right">
+          <div class="record-amount">
+            <strong class="negative">-${formatCurrency(g.valor)}</strong>
+          </div>
+          <button class="delete-item-btn" data-delete-table="gastos" data-delete-id="${g.id}" title="Excluir gasto" type="button">×</button>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function renderReceitas() {
+  const scoped = getScopedData().receitas;
+  const listEl = document.getElementById('lista-receitas');
+
+  if (!scoped.length) {
+    listEl.innerHTML = '<p class="empty-state">Nenhum ganho cadastrado para este período.</p>';
+    return;
+  }
+
+  listEl.innerHTML = scoped
+    .map(
+      (r) => `
+      <div class="record-item">
+        <div>
+          <div class="record-title">${escapeHtml(r.descricao)}</div>
+          <div class="record-meta">
+            <span class="badge income-type">${escapeHtml(r.categoria)}</span>
+            ${r.recorrente ? '<span class="badge recurring">Fixo</span>' : ''}
+            <span>• ${escapeHtml(formatDate(r.data_receita))}</span>
+          </div>
+        </div>
+        <div class="record-right">
+          <div class="record-amount">
+            <strong class="positive">+${formatCurrency(r.valor)}</strong>
+          </div>
+          <button class="delete-item-btn" data-delete-table="receitas" data-delete-id="${r.id}" title="Excluir ganho" type="button">×</button>
         </div>
       </div>
     `
@@ -180,14 +283,12 @@ function renderGastos() {
 }
 
 function renderInvestimentos() {
+  const scoped = getScopedData().investimentos;
   const filterValue = document.getElementById('filtro-tipo-inv').value;
-  const filtered =
-    filterValue === 'Todos'
-      ? state.investimentos
-      : state.investimentos.filter((item) => item.tipo === filterValue);
+  const filtered = filterValue === 'Todos' ? scoped : scoped.filter((item) => item.tipo === filterValue);
 
-  const totalAtual = state.investimentos.reduce((acc, i) => acc + Number(i.valor_atual || 0), 0);
-  const byType = state.investimentos.reduce((acc, i) => {
+  const totalAtual = scoped.reduce((acc, i) => acc + Number(i.valor_atual || 0), 0);
+  const byType = scoped.reduce((acc, i) => {
     acc[i.tipo] = (acc[i.tipo] || 0) + Number(i.valor_atual || 0);
     return acc;
   }, {});
@@ -195,7 +296,7 @@ function renderInvestimentos() {
 
   const listEl = document.getElementById('lista-investimentos');
   if (!filtered.length) {
-    listEl.innerHTML = '<p class="empty-state">Nenhum investimento encontrado para este filtro.</p>';
+    listEl.innerHTML = '<p class="empty-state">Nenhum investimento encontrado para este período/filtro.</p>';
     return;
   }
 
@@ -219,9 +320,12 @@ function renderInvestimentos() {
             </div>
             ${inv.observacoes ? `<div class="record-meta" style="margin-top:4px">${escapeHtml(inv.observacoes)}</div>` : ''}
           </div>
-          <div class="record-amount">
-            <strong class="${ganho >= 0 ? 'positive' : 'negative'}">${formatCurrency(atual)}</strong>
-            <small>Aporte: ${formatCurrency(aportado)} (${signal}${pct.toFixed(2)}%)</small>
+          <div class="record-right">
+            <div class="record-amount">
+              <strong class="${ganho >= 0 ? 'positive' : 'negative'}">${formatCurrency(atual)}</strong>
+              <small>Aporte: ${formatCurrency(aportado)} (${signal}${pct.toFixed(2)}%)</small>
+            </div>
+            <button class="delete-item-btn" data-delete-table="investimentos" data-delete-id="${inv.id}" title="Excluir investimento" type="button">×</button>
           </div>
         </div>
       `;
@@ -229,9 +333,88 @@ function renderInvestimentos() {
     .join('');
 }
 
+function renderCalendar() {
+  document.getElementById('calendar-month-label').textContent = formatMonthLabel(state.viewMonth);
+  document.getElementById('btn-all-months').classList.toggle('active', state.showAllMonths);
+
+  const [year, month] = state.viewMonth.split('-').map(Number);
+  const firstWeekday = new Date(year, month - 1, 1).getDay();
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const today = todayIso();
+
+  const gastoDays = new Set(state.gastos.map((g) => g.data_gasto));
+  const ganhoDays = new Set(state.receitas.map((r) => r.data_receita));
+  const invDays = new Set(state.investimentos.map((i) => i.data_aporte));
+
+  const cells = [];
+  for (let i = 0; i < firstWeekday; i++) {
+    cells.push('<span class="cal-day empty"></span>');
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${state.viewMonth}-${String(day).padStart(2, '0')}`;
+    const isToday = iso === today;
+    const isSelected = iso === state.selectedDay;
+    const dots = [
+      gastoDays.has(iso) ? '<i class="dot dot-gasto"></i>' : '',
+      ganhoDays.has(iso) ? '<i class="dot dot-ganho"></i>' : '',
+      invDays.has(iso) ? '<i class="dot dot-inv"></i>' : ''
+    ].join('');
+
+    cells.push(`
+      <button type="button" class="cal-day ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''}" data-cal-day="${iso}">
+        <span>${day}</span>
+        <span class="cal-dots">${dots}</span>
+      </button>
+    `);
+  }
+
+  document.getElementById('calendar-grid').innerHTML = cells.join('');
+
+  // Resumo do dia selecionado
+  const dayBox = document.getElementById('calendar-day-box');
+  if (state.selectedDay) {
+    const dayGastos = state.gastos.filter((g) => g.data_gasto === state.selectedDay).reduce((a, b) => a + Number(b.valor || 0), 0);
+    const dayGanhos = state.receitas.filter((r) => r.data_receita === state.selectedDay).reduce((a, b) => a + Number(b.valor || 0), 0);
+    document.getElementById('day-summary-title').textContent = formatDate(state.selectedDay);
+    document.getElementById('day-summary-text').textContent = `Ganhos: ${formatCurrency(dayGanhos)} • Gastos: ${formatCurrency(dayGastos)}`;
+    dayBox.classList.remove('hidden');
+  } else {
+    dayBox.classList.add('hidden');
+  }
+
+  // Lista do mês atual + meses anteriores (últimos 12 meses)
+  const monthsListEl = document.getElementById('months-list');
+  const monthItems = [];
+  for (let i = 0; i < 12; i++) {
+    const ym = shiftYearMonth(currentYearMonth, -i);
+    const totalGastoMes = state.gastos
+      .filter((g) => g.data_gasto?.startsWith(ym))
+      .reduce((acc, g) => acc + Number(g.valor || 0), 0);
+    const isActive = !state.showAllMonths && state.viewMonth === ym;
+
+    monthItems.push(`
+      <button type="button" class="month-item ${isActive ? 'active' : ''}" data-select-month="${ym}">
+        <span>${escapeHtml(formatMonthLabel(ym))}${i === 0 ? ' (Atual)' : ''}</span>
+        <small>${formatCurrency(totalGastoMes)}</small>
+      </button>
+    `);
+  }
+  monthsListEl.innerHTML = monthItems.join('');
+}
+
+function renderAll() {
+  renderSummary();
+  renderGastos();
+  renderReceitas();
+  renderInvestimentos();
+  renderCalendar();
+}
+
 async function loadAllData() {
-  const [gastosRes, invRes] = await Promise.all([
+  const [gastosRes, receitasRes, invRes] = await Promise.all([
     supabase.from('gastos').select('*').order('data_gasto', { ascending: false }).order('id', { ascending: false }),
+    supabase.from('receitas').select('*').order('data_receita', { ascending: false }).order('id', { ascending: false }),
     supabase.from('investimentos').select('*').order('data_aporte', { ascending: false }).order('id', { ascending: false })
   ]);
 
@@ -239,22 +422,39 @@ async function loadAllData() {
     showBanner(`Erro ao carregar gastos: ${gastosRes.error.message}`, 'error');
     return;
   }
-
+  if (receitasRes.error) {
+    showBanner(`Erro ao carregar ganhos: ${receitasRes.error.message}`, 'error');
+    return;
+  }
   if (invRes.error) {
     showBanner(`Erro ao carregar investimentos: ${invRes.error.message}`, 'error');
     return;
   }
 
   state.gastos = gastosRes.data || [];
+  state.receitas = receitasRes.data || [];
   state.investimentos = invRes.data || [];
-
-  renderSummary();
-  renderGastos();
-  renderInvestimentos();
+  renderAll();
 }
 
-function setupForms() {
+async function resetTable(table, label) {
+  const confirmed = window.confirm(`Tem certeza que deseja zerar todos os registros de ${label}? Esta ação não pode ser desfeita.`);
+  if (!confirmed) return;
+
+  hideBanner();
+  const { error } = await supabase.from(table).delete().gt('id', 0);
+  if (error) {
+    showBanner(`Erro ao zerar ${label}: ${error.message}`, 'error');
+    return;
+  }
+
+  showBanner(`Todos os registros de ${label} foram zerados!`, 'success');
+  await loadAllData();
+}
+
+function setupActions() {
   document.getElementById('gasto-data').value = todayIso();
+  document.getElementById('receita-data').value = todayIso();
   document.getElementById('inv-data').value = todayIso();
 
   document.getElementById('form-gasto').addEventListener('submit', async (event) => {
@@ -283,7 +483,36 @@ function setupForms() {
 
     form.reset();
     document.getElementById('gasto-data').value = todayIso();
-    showBanner('Gasto cadastrado com sucesso no Supabase!', 'success');
+    showBanner('Gasto cadastrado com sucesso!', 'success');
+    await loadAllData();
+  });
+
+  document.getElementById('form-receita').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    hideBanner();
+
+    const payload = {
+      descricao: document.getElementById('receita-descricao').value.trim(),
+      categoria: document.getElementById('receita-categoria').value,
+      valor: Number(document.getElementById('receita-valor').value),
+      recorrente: document.getElementById('receita-recorrente').checked,
+      data_receita: document.getElementById('receita-data').value
+    };
+
+    const { error } = await supabase.from('receitas').insert([payload]);
+    submitBtn.disabled = false;
+
+    if (error) {
+      showBanner(`Erro ao cadastrar ganho: ${error.message}`, 'error');
+      return;
+    }
+
+    form.reset();
+    document.getElementById('receita-data').value = todayIso();
+    showBanner('Ganho cadastrado com sucesso!', 'success');
     await loadAllData();
   });
 
@@ -320,10 +549,37 @@ function setupForms() {
     form.reset();
     document.getElementById('inv-rentabilidade').value = '0';
     document.getElementById('inv-data').value = todayIso();
-    showBanner('Investimento cadastrado com sucesso no Supabase!', 'success');
+    showBanner('Investimento cadastrado com sucesso!', 'success');
     await loadAllData();
   });
 
+  // Exclusão individual delegada
+  document.addEventListener('click', async (event) => {
+    const delBtn = event.target.closest('[data-delete-table]');
+    if (!delBtn) return;
+
+    const table = delBtn.dataset.deleteTable;
+    const id = Number(delBtn.dataset.deleteId);
+    delBtn.disabled = true;
+    hideBanner();
+
+    const { error } = await supabase.from(table).delete().eq('id', id);
+    if (error) {
+      delBtn.disabled = false;
+      showBanner(`Erro ao excluir registro: ${error.message}`, 'error');
+      return;
+    }
+
+    showBanner('Registro removido.', 'success');
+    await loadAllData();
+  });
+
+  // Botões de zerar
+  document.getElementById('btn-zerar-gastos').addEventListener('click', () => resetTable('gastos', 'gastos'));
+  document.getElementById('btn-zerar-receitas').addEventListener('click', () => resetTable('receitas', 'ganhos'));
+  document.getElementById('btn-zerar-investimentos').addEventListener('click', () => resetTable('investimentos', 'investimentos'));
+
+  // Filtros e atualização
   document.getElementById('filtro-categoria').addEventListener('change', renderGastos);
   document.getElementById('filtro-tipo-inv').addEventListener('change', renderInvestimentos);
   document.getElementById('btn-refresh').addEventListener('click', async () => {
@@ -331,9 +587,53 @@ function setupForms() {
     await loadAllData();
     showBanner('Dados atualizados!', 'success');
   });
+
+  // Controles do calendário
+  document.getElementById('btn-prev-month').addEventListener('click', () => {
+    state.viewMonth = shiftYearMonth(state.viewMonth, -1);
+    state.showAllMonths = false;
+    state.selectedDay = null;
+    renderAll();
+  });
+
+  document.getElementById('btn-next-month').addEventListener('click', () => {
+    state.viewMonth = shiftYearMonth(state.viewMonth, 1);
+    state.showAllMonths = false;
+    state.selectedDay = null;
+    renderAll();
+  });
+
+  document.getElementById('btn-all-months').addEventListener('click', () => {
+    state.showAllMonths = !state.showAllMonths;
+    state.selectedDay = null;
+    renderAll();
+  });
+
+  document.getElementById('btn-clear-day').addEventListener('click', () => {
+    state.selectedDay = null;
+    renderAll();
+  });
+
+  document.getElementById('calendar-grid').addEventListener('click', (event) => {
+    const dayBtn = event.target.closest('[data-cal-day]');
+    if (!dayBtn) return;
+    const day = dayBtn.dataset.calDay;
+    state.selectedDay = state.selectedDay === day ? null : day;
+    state.showAllMonths = false;
+    renderAll();
+  });
+
+  document.getElementById('months-list').addEventListener('click', (event) => {
+    const monthBtn = event.target.closest('[data-select-month]');
+    if (!monthBtn) return;
+    state.viewMonth = monthBtn.dataset.selectMonth;
+    state.showAllMonths = false;
+    state.selectedDay = null;
+    renderAll();
+  });
 }
 
 setupTabs();
 setupQuickExpenses();
-setupForms();
+setupActions();
 loadAllData();
