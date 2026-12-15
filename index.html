@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Peixe Espada — Controle de Gastos e Investimentos</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <span class="eyebrow">Finanças Pessoais</span>
+          <h1>Controle de Gastos &amp; Investimentos</h1>
+          <p class="subtitle">
+            Acompanhe seus principais gastos do mês e gerencie sua carteira de investimentos em tempo real.
+          </p>
+        </div>
+        <button id="btn-refresh" class="btn-secondary" type="button">Atualizar dados</button>
+      </header>
+
+      <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <section class="summary-grid" aria-label="Resumo financeiro">
+        <article class="kpi-card">
+          <span class="kpi-label">Total de Gastos</span>
+          <strong id="kpi-total-gastos" class="kpi-value negative">R$ 0,00</strong>
+          <small id="kpi-gastos-meta" class="kpi-meta">0 lançamentos</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Principal Categoria</span>
+          <strong id="kpi-top-categoria" class="kpi-value">—</strong>
+          <small id="kpi-top-categoria-valor" class="kpi-meta">Sem registros ainda</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Total Aportado</span>
+          <strong id="kpi-total-aportado" class="kpi-value">R$ 0,00</strong>
+          <small id="kpi-investimentos-meta" class="kpi-meta">0 ativos</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Patrimônio Atual</span>
+          <strong id="kpi-patrimonio-atual" class="kpi-value positive">R$ 0,00</strong>
+          <small id="kpi-rentabilidade" class="kpi-meta">Resultado: R$ 0,00 (0,00%)</small>
+        </article>
+      </section>
+
+      <nav class="tabs" aria-label="Módulos financeiros">
+        <button class="tab-btn active" data-tab="gastos" type="button">Controle de Gastos</button>
+        <button class="tab-btn" data-tab="investimentos" type="button">Controle de Investimentos</button>
+      </nav>
+
+      <main>
+        <!-- Aba Gastos -->
+        <section id="tab-gastos" class="tab-panel active">
+          <div class="panel-grid">
+            <div class="card">
+              <h2>Adicionar Novo Gasto</h2>
+              <p class="hint">Atalhos dos principais gastos (clique para preencher):</p>
+              <div id="quick-expenses" class="quick-chips"></div>
+
+              <form id="form-gasto" class="stack-form">
+                <label>
+                  Descrição
+                  <input id="gasto-descricao" type="text" placeholder="Ex: Supermercado, Aluguel, Conta de Luz" required />
+                </label>
+
+                <div class="row-2">
+                  <label>
+                    Categoria
+                    <select id="gasto-categoria" required>
+                      <option value="Moradia">Moradia (Aluguel / Condomínio)</option>
+                      <option value="Alimentação">Alimentação (Mercado / Delivery)</option>
+                      <option value="Contas Fixas">Contas Fixas (Luz / Água / Internet)</option>
+                      <option value="Transporte">Transporte (Combustível / App)</option>
+                      <option value="Saúde">Saúde (Farmácia / Plano)</option>
+                      <option value="Educação">Educação (Cursos / Livros)</option>
+                      <option value="Lazer">Lazer (Streaming / Passeios)</option>
+                      <option value="Compras">Compras (Roupas / Casa)</option>
+                      <option value="Outros">Outros</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Valor (R$)
+                    <input id="gasto-valor" type="number" step="0.01" min="0.01" placeholder="0,00" required />
+                  </label>
+                </div>
+
+                <div class="row-2">
+                  <label>
+                    Forma de Pagamento
+                    <select id="gasto-pagamento" required>
+                      <option value="PIX">PIX</option>
+                      <option value="Cartão de Crédito">Cartão de Crédito</option>
+                      <option value="Cartão de Débito">Cartão de Débito</option>
+                      <option value="Boleto">Boleto</option>
+                      <option value="Dinheiro">Dinheiro</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Data do Gasto
+                    <input id="gasto-data" type="date" required />
+                  </label>
+                </div>
+
+                <label class="checkbox-row">
+                  <input id="gasto-recorrente" type="checkbox" />
+                  <span>Gasto fixo / recorrente mensal</span>
+                </label>
+
+                <button type="submit" class="btn-primary">Cadastrar Gasto</button>
+              </form>
+            </div>
+
+            <div class="stack-col">
+              <div class="card">
+                <h2>Principais Gastos por Categoria</h2>
+                <div id="gastos-breakdown" class="breakdown-list">
+                  <p class="empty-state">Carregando categorias...</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2>Histórico de Gastos</h2>
+                  <select id="filtro-categoria" aria-label="Filtrar gastos por categoria">
+                    <option value="Todas">Todas as categorias</option>
+                    <option value="Moradia">Moradia</option>
+                    <option value="Alimentação">Alimentação</option>
+                    <option value="Contas Fixas">Contas Fixas</option>
+                    <option value="Transporte">Transporte</option>
+                    <option value="Saúde">Saúde</option>
+                    <option value="Educação">Educação</option>
+                    <option value="Lazer">Lazer</option>
+                    <option value="Compras">Compras</option>
+                    <option value="Outros">Outros</option>
+                  </select>
+                </div>
+                <div id="lista-gastos" class="records-list">
+                  <p class="empty-state">Carregando gastos...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Aba Investimentos -->
+        <section id="tab-investimentos" class="tab-panel">
+          <div class="panel-grid">
+            <div class="card">
+              <h2>Adicionar Novo Investimento</h2>
+              <p class="hint">Registre seus aportes em renda fixa, fundos, ações ou reserva.</p>
+
+              <form id="form-investimento" class="stack-form">
+                <label>
+                  Nome do Ativo
+                  <input id="inv-ativo" type="text" placeholder="Ex: Tesouro Selic 2029, MXRF11, PETR4" required />
+                </label>
+
+                <div class="row-2">
+                  <label>
+                    Tipo de Investimento
+                    <select id="inv-tipo" required>
+                      <option value="Tesouro Direto">Tesouro Direto</option>
+                      <option value="Renda Fixa">Renda Fixa (CDB / LCI / LCA)</option>
+                      <option value="Reserva de Emergência">Reserva de Emergência</option>
+                      <option value="FIIs">FIIs (Fundos Imobiliários)</option>
+                      <option value="Ações">Ações</option>
+                      <option value="ETFs">ETFs</option>
+                      <option value="Cripto">Criptomoedas</option>
+                      <option value="Outros">Outros</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Corretora / Banco
+                    <input id="inv-corretora" type="text" placeholder="Ex: Nubank, Inter, XP" required />
+                  </label>
+                </div>
+
+                <div class="row-2">
+                  <label>
+                    Valor Aportado (R$)
+                    <input id="inv-aportado" type="number" step="0.01" min="0.01" placeholder="0,00" required />
+                  </label>
+
+                  <label>
+                    Valor Atual (R$)
+                    <input id="inv-atual" type="number" step="0.01" min="0" placeholder="Igual ao aporte se novo" />
+                  </label>
+                </div>
+
+                <div class="row-2">
+                  <label>
+                    Rentabilidade Anual (%)
+                    <input id="inv-rentabilidade" type="number" step="0.01" value="0" placeholder="Ex: 12.50" />
+                  </label>
+
+                  <label>
+                    Data do Aporte
+                    <input id="inv-data" type="date" required />
+                  </label>
+                </div>
+
+                <label>
+                  Observações (opcional)
+                  <input id="inv-obs" type="text" placeholder="Ex: Meta aposentadoria, dividendos" />
+                </label>
+
+                <button type="submit" class="btn-primary">Cadastrar Investimento</button>
+              </form>
+            </div>
+
+            <div class="stack-col">
+              <div class="card">
+                <h2>Alocação da Carteira</h2>
+                <div id="investimentos-breakdown" class="breakdown-list">
+                  <p class="empty-state">Carregando alocação...</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2>Meus Investimentos</h2>
+                  <select id="filtro-tipo-inv" aria-label="Filtrar investimentos por tipo">
+                    <option value="Todos">Todos os tipos</option>
+                    <option value="Tesouro Direto">Tesouro Direto</option>
+                    <option value="Renda Fixa">Renda Fixa</option>
+                    <option value="Reserva de Emergência">Reserva de Emergência</option>
+                    <option value="FIIs">FIIs</option>
+                    <option value="Ações">Ações</option>
+                    <option value="ETFs">ETFs</option>
+                    <option value="Cripto">Cripto</option>
+                    <option value="Outros">Outros</option>
+                  </select>
+                </div>
+                <div id="lista-investimentos" class="records-list">
+                  <p class="empty-state">Carregando investimentos...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
