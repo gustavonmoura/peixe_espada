@@ -780,3 +780,155 @@ select:focus {
   gap: 8px;
   margin-bottom: 18px;
 }
+
+
+/* Bolsa de Valores & Oportunidades */
+.market-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.macro-pill {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.macro-pill span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.macro-pill strong {
+  font-size: 1.15rem;
+}
+
+.macro-pill small {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.ticker-search-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.ticker-search-bar input {
+  flex: 1;
+  min-width: 220px;
+  text-transform: uppercase;
+}
+
+.section-subtitle {
+  margin: 14px 0 10px;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.quotes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.quote-card {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quote-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.quote-symbol {
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.quote-name {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quote-price {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.quote-range {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.opportunities-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.opp-card {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.opp-card h3 {
+  margin: 0 0 4px;
+  font-size: 0.98rem;
+}
+
+.opp-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.opp-return {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--positive);
+}
+
+.sim-layout {
+  display: grid;
+  grid-template-columns: minmax(270px, 360px) 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .sim-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sim-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}

@@ -118,6 +118,7 @@
             <button class="tab-btn active" data-tab="gastos" type="button">Controle de Gastos</button>
             <button class="tab-btn" data-tab="ganhos" type="button">Ganhos / Receitas</button>
             <button class="tab-btn" data-tab="investimentos" type="button">Controle de Investimentos</button>
+            <button class="tab-btn" data-tab="bolsa" type="button">Bolsa &amp; Oportunidades</button>
           </nav>
 
           <main>
@@ -373,6 +374,142 @@
                     </div>
                     <div id="lista-investimentos" class="records-list">
                       <p class="empty-state">Carregando investimentos...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Aba Bolsa de Valores & Oportunidades -->
+            <section id="tab-bolsa" class="tab-panel">
+              <div class="stack-col">
+                <!-- Indicadores de Mercado (Ibovespa, Selic, CDI, IPCA) -->
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Bolsa de Valores (B3) &amp; Taxas de Referência</h2>
+                      <p class="hint" style="margin:0">Cotações da B3 e indicadores econômicos atualizados em tempo real.</p>
+                    </div>
+                    <button id="btn-refresh-market" class="btn-secondary" type="button">Atualizar Bolsa</button>
+                  </div>
+
+                  <div class="market-macro-grid">
+                    <div class="macro-pill">
+                      <span>Ibovespa (B3)</span>
+                      <strong id="macro-ibov">Carregando...</strong>
+                      <small id="macro-ibov-var">—</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>Taxa Selic</span>
+                      <strong id="macro-selic">—</strong>
+                      <small>Meta anual</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>CDI</span>
+                      <strong id="macro-cdi">—</strong>
+                      <small>Base Renda Fixa</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>IPCA (12m)</span>
+                      <strong id="macro-ipca">—</strong>
+                      <small>Inflação oficial</small>
+                    </div>
+                  </div>
+
+                  <!-- Buscar qualquer ticker B3 -->
+                  <form id="form-buscar-ticker" class="ticker-search-bar">
+                    <input id="input-ticker" type="text" placeholder="Buscar ativo na B3 (ex: BBAS3, WEGE3, MXRF11, BOVA11)" maxlength="12" required />
+                    <button type="submit" class="btn-primary">Consultar Ativo</button>
+                  </form>
+                  <div id="ticker-search-result" class="hidden"></div>
+
+                  <h3 class="section-subtitle">Principais Ativos da B3</h3>
+                  <div id="b3-quotes-grid" class="quotes-grid">
+                    <p class="empty-state">Carregando cotações da B3...</p>
+                  </div>
+                </div>
+
+                <!-- Melhores Possibilidades de Investimento -->
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Melhores Possibilidades de Investimento</h2>
+                      <p class="hint" style="margin:0">Estimativas educacionais calculadas com base na Selic, CDI e IPCA atuais. Não constitui recomendação financeira.</p>
+                    </div>
+                  </div>
+                  <div id="opportunities-grid" class="opportunities-grid"></div>
+                </div>
+
+                <!-- Simulador de Previsão de Retorno -->
+                <div class="card">
+                  <h2>Simulador de Previsão de Retorno</h2>
+                  <p class="hint">Simule quanto seu dinheiro pode render com juros compostos e compare as principais opções.</p>
+
+                  <div class="sim-layout">
+                    <form id="form-simulador" class="stack-form">
+                      <div class="row-2">
+                        <label>
+                          Valor Inicial (R$)
+                          <input id="sim-inicial" type="number" step="10" min="0" value="1000" required />
+                        </label>
+                        <label>
+                          Aporte Mensal (R$)
+                          <input id="sim-mensal" type="number" step="10" min="0" value="500" required />
+                        </label>
+                      </div>
+
+                      <div class="row-2">
+                        <label>
+                          Prazo (meses)
+                          <select id="sim-meses">
+                            <option value="6">6 meses</option>
+                            <option value="12" selected>12 meses (1 ano)</option>
+                            <option value="24">24 meses (2 anos)</option>
+                            <option value="36">36 meses (3 anos)</option>
+                            <option value="60">60 meses (5 anos)</option>
+                            <option value="120">120 meses (10 anos)</option>
+                          </select>
+                        </label>
+                        <label>
+                          Modalidade / Taxa Anual (%)
+                          <select id="sim-modalidade">
+                            <option value="cdi100">Tesouro Selic / CDB 100% CDI</option>
+                            <option value="cdi110">CDB 110% CDI</option>
+                            <option value="ipca65">Tesouro IPCA+ 6,5% a.a.</option>
+                            <option value="fiis">Fundos Imobiliários (~11,5% a.a.)</option>
+                            <option value="acoes">Ações / ETFs B3 (~14,0% a.a.)</option>
+                            <option value="custom">Taxa personalizada</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <label id="sim-taxa-custom-wrap" class="hidden">
+                        Taxa anual personalizada (% a.a.)
+                        <input id="sim-taxa-custom" type="number" step="0.1" min="0" value="12.0" />
+                      </label>
+
+                      <button id="btn-usar-sobra" type="button" class="btn-secondary">Usar minha sobra mensal (Ganhos − Gastos)</button>
+                    </form>
+
+                    <div class="sim-results">
+                      <div class="sim-kpis">
+                        <div class="macro-pill">
+                          <span>Total Investido</span>
+                          <strong id="sim-total-investido">R$ 0,00</strong>
+                        </div>
+                        <div class="macro-pill">
+                          <span>Ganho Estimado (Juros)</span>
+                          <strong id="sim-rendimento" class="positive">R$ 0,00</strong>
+                          <small id="sim-taxa-efetiva">—</small>
+                        </div>
+                        <div class="macro-pill">
+                          <span>Patrimônio Previsto</span>
+                          <strong id="sim-total-final" class="positive">R$ 0,00</strong>
+                        </div>
+                      </div>
+
+                      <h3 class="section-subtitle" style="margin-top:14px">Comparativo de Previsão no Mesmo Prazo</h3>
+                      <div id="sim-comparativo" class="breakdown-list"></div>
                     </div>
                   </div>
                 </div>

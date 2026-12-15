@@ -25,7 +25,14 @@ const state = {
   investimentos: [],
   viewMonth: currentYearMonth, // YYYY-MM usado para desenhar o calendário
   showAllMonths: false,
-  selectedDay: null // YYYY-MM-DD ou null
+  selectedDay: null, // YYYY-MM-DD ou null
+  market: {
+    selic: 13.75,
+    cdi: 13.65,
+    ipca: 4.82,
+    quotes: [],
+    searchedQuote: null
+  }
 };
 
 const formatCurrency = (value) =>
@@ -781,6 +788,349 @@ function setupActions() {
     state.selectedDay = null;
     renderAll();
   });
+
+  setupBolsa();
+}
+
+function getRateByModalidade(key) {
+  const cdi = state.market.cdi || 13.65;
+  const ipca = state.market.ipca || 4.82;
+  switch (key) {
+    case 'cdi100':
+      return cdi;
+    case 'cdi110':
+      return cdi * 1.1;
+    case 'ipca65':
+      return ((1 + ipca / 100) * 1.065 - 1) * 100;
+    case 'fiis':
+      return 11.5;
+    case 'acoes':
+      return 14.0;
+    case 'custom':
+      return Number(document.getElementById('sim-taxa-custom').value || 0);
+    default:
+      return cdi;
+  }
+}
+
+function simulateCompound(inicial, mensal, meses, taxaAnualPct) {
+  const taxaMensal = Math.pow(1 + taxaAnualPct / 100, 1 / 12) - 1;
+  let total = inicial;
+  for (let i = 0; i < meses; i++) {
+    total = total * (1 + taxaMensal) + mensal;
+  }
+  const investido = inicial + mensal * meses;
+  return {
+    investido,
+    total,
+    rendimento: total - investido
+  };
+}
+
+function renderSimulator() {
+  const inicial = Number(document.getElementById('sim-inicial').value || 0);
+  const mensal = Number(document.getElementById('sim-mensal').value || 0);
+  const meses = Number(document.getElementById('sim-meses').value || 12);
+  const modalidade = document.getElementById('sim-modalidade').value;
+
+  document.getElementById('sim-taxa-custom-wrap').classList.toggle('hidden', modalidade !== 'custom');
+
+  const taxaAnual = getRateByModalidade(modalidade);
+  const res = simulateCompound(inicial, mensal, meses, taxaAnual);
+
+  document.getElementById('sim-total-investido').textContent = formatCurrency(res.investido);
+  document.getElementById('sim-rendimento').textContent = `+${formatCurrency(res.rendimento)}`;
+  document.getElementById('sim-taxa-efetiva').textContent = `Taxa estimada: ${taxaAnual.toFixed(2)}% a.a.`;
+  document.getElementById('sim-total-final').textContent = formatCurrency(res.total);
+
+  const classes = [
+    { nome: 'Poupança (~6,17% + TR)', taxa: 7.5 },
+    { nome: 'Tesouro Selic / CDB 100% CDI', taxa: state.market.cdi },
+    { nome: 'Fundos Imobiliários (~11,5% a.a.)', taxa: 11.5 },
+    { nome: 'Ações / ETFs B3 (~14,0% a.a.)', taxa: 14.0 }
+  ];
+  const maxTotal = Math.max(...classes.map((c) => simulateCompound(inicial, mensal, meses, c.taxa).total), 1);
+
+  document.getElementById('sim-comparativo').innerHTML = classes
+    .map((c) => {
+      const sim = simulateCompound(inicial, mensal, meses, c.taxa);
+      const pctBar = (sim.total / maxTotal) * 100;
+      return `
+        <div class="breakdown-item">
+          <div class="breakdown-top">
+            <span>${escapeHtml(c.nome)}</span>
+            <strong>${formatCurrency(sim.total)} (+${formatCurrency(sim.rendimento)})</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill investment" style="width: ${Math.min(pctBar, 100)}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderOpportunities() {
+  const cdi = state.market.cdi;
+  const ipca = state.market.ipca;
+  const ipca65 = ((1 + ipca / 100) * 1.065 - 1) * 100;
+
+  const oportunidades = [
+    {
+      titulo: 'Tesouro Selic / CDB 100%–110% CDI',
+      risco: 'Baixíssimo',
+      liquidez: 'Liquidez diária',
+      tipo: 'Reserva de Emergência',
+      corretora: 'Tesouro / Banco Digital',
+      taxaAnual: cdi * 1.05,
+      previsao: `${cdi.toFixed(2)}% a ${(cdi * 1.1).toFixed(2)}% a.a.`,
+      desc: 'Ideal para reserva de emergência e objetivos de curto prazo com segurança e resgate rápido.'
+    },
+    {
+      titulo: 'LCI / LCA (92% do CDI isento de IR)',
+      risco: 'Baixo (FGC)',
+      liquidez: 'Carência 90d+',
+      tipo: 'Renda Fixa',
+      corretora: 'Banco Inter / XP / BTG',
+      taxaAnual: cdi * 0.92,
+      previsao: `~${(cdi * 0.92).toFixed(2)}% a.a. líquido (equiv. ~${(cdi * 1.08).toFixed(2)}% bruto)`,
+      desc: 'Isenta de Imposto de Renda para pessoa física; costuma superar CDBs tributados no médio prazo.'
+    },
+    {
+      titulo: 'Tesouro IPCA+ (Inflação + 6,5% a.a.)',
+      risco: 'Baixo',
+      liquidez: 'Longo prazo',
+      tipo: 'Tesouro Direto',
+      corretora: 'Tesouro Direto',
+      taxaAnual: ipca65,
+      previsao: `~${ipca65.toFixed(2)}% a.a. bruto (IPCA ${ipca.toFixed(2)}% + 6,5%)`,
+      desc: 'Protege seu poder de compra contra a inflação com ganho real garantido no vencimento.'
+    },
+    {
+      titulo: 'Fundos Imobiliários (MXRF11 / HGLG11)',
+      risco: 'Médio',
+      liquidez: 'Bolsa (D+2)',
+      tipo: 'FIIs',
+      corretora: 'B3',
+      taxaAnual: 11.5,
+      previsao: '~10,5% a 12,5% a.a. (dividendos isentos)',
+      desc: 'Gera renda passiva mensal isenta de IR com cotas negociadas diretamente na bolsa.'
+    },
+    {
+      titulo: 'Ações Blue Chips B3 (ITUB4, BBAS3, WEGE3, PETR4)',
+      risco: 'Alto',
+      liquidez: 'Bolsa (D+2)',
+      tipo: 'Ações',
+      corretora: 'B3',
+      taxaAnual: 14.0,
+      previsao: '~12% a 16% a.a. (histórico longo prazo)',
+      desc: 'Maior potencial de valorização e dividendos no longo prazo, com oscilação no curto prazo.'
+    },
+    {
+      titulo: 'ETFs de Índice (BOVA11 / IVVB11)',
+      risco: 'Médio-Alto',
+      liquidez: 'Bolsa (D+2)',
+      tipo: 'ETFs',
+      corretora: 'B3',
+      taxaAnual: 12.8,
+      previsao: '~11% a 14% a.a. (diversificação automática)',
+      desc: 'Investe em dezenas ou centenas de empresas de uma só vez (Ibovespa ou S&P 500 em dólar).'
+    }
+  ];
+
+  document.getElementById('opportunities-grid').innerHTML = oportunidades
+    .map(
+      (op, idx) => `
+      <article class="opp-card">
+        <div>
+          <div class="opp-meta">
+            <span class="badge inv-type">${escapeHtml(op.risco)}</span>
+            <span class="badge">${escapeHtml(op.liquidez)}</span>
+          </div>
+          <h3>${escapeHtml(op.titulo)}</h3>
+          <p class="opp-return">Previsão: ${escapeHtml(op.previsao)}</p>
+          <p class="hint" style="margin:6px 0 0">${escapeHtml(op.desc)}</p>
+        </div>
+        <button type="button" class="btn-secondary" data-use-opp="${idx}">Registrar na minha carteira</button>
+      </article>
+    `
+    )
+    .join('');
+
+  document.getElementById('opportunities-grid').onclick = (event) => {
+    const btn = event.target.closest('[data-use-opp]');
+    if (!btn) return;
+    const op = oportunidades[Number(btn.dataset.useOpp)];
+    if (!op) return;
+    prefillInvestmentForm(op.titulo, op.tipo, op.corretora, op.taxaAnual);
+  };
+}
+
+function prefillInvestmentForm(ativo, tipo, corretora, rentabilidadeAnual = 0, valorSugerido = '') {
+  document.getElementById('inv-ativo').value = ativo;
+  document.getElementById('inv-tipo').value = tipo;
+  document.getElementById('inv-corretora').value = corretora;
+  document.getElementById('inv-rentabilidade').value = Number(rentabilidadeAnual).toFixed(2);
+  if (valorSugerido) {
+    document.getElementById('inv-aportado').value = Number(valorSugerido).toFixed(2);
+    document.getElementById('inv-atual').value = Number(valorSugerido).toFixed(2);
+  }
+  document.querySelector('.tab-btn[data-tab="investimentos"]').click();
+  document.getElementById('inv-aportado').focus();
+}
+
+function renderQuoteCard(q) {
+  const up = Number(q.changePercent) >= 0;
+  const signal = up ? '+' : '';
+  const isIndex = q.symbol.startsWith('^');
+  const priceText = isIndex
+    ? `${Number(q.price).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} pts`
+    : formatCurrency(q.price);
+
+  return `
+    <article class="quote-card">
+      <div class="quote-top">
+        <span class="quote-symbol">${escapeHtml(q.symbol)}</span>
+        <span class="${up ? 'positive' : 'negative'}" style="font-weight:700;font-size:0.86rem">
+          ${signal}${Number(q.changePercent).toFixed(2)}%
+        </span>
+      </div>
+      <div class="quote-name" title="${escapeHtml(q.name)}">${escapeHtml(q.name)}</div>
+      <div class="quote-price">${priceText}</div>
+      ${q.low52 && q.high52 ? `<div class="quote-range">52 sem: ${formatCurrency(q.low52)} – ${formatCurrency(q.high52)}</div>` : ''}
+      ${
+        !isIndex
+          ? `<button type="button" class="chip-btn" data-invest-symbol="${escapeHtml(q.symbol)}" data-invest-price="${Number(q.price)}">+ Investir em ${escapeHtml(q.symbol)}</button>`
+          : ''
+      }
+    </article>
+  `;
+}
+
+async function fetchB3Quotes(symbols) {
+  try {
+    const res = await fetch(`/api/quote?symbols=${encodeURIComponent(symbols.join(','))}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.results) && data.results.length) {
+        return data.results;
+      }
+    }
+  } catch {
+    // Fallback abaixo para ambiente local sem Vercel Functions
+  }
+
+  const freeSet = new Set(['PETR4', 'MGLU3', 'VALE3', 'ITUB4']);
+  const freeSymbols = symbols.filter((s) => freeSet.has(s));
+  if (!freeSymbols.length) return [];
+
+  const res = await fetch(`https://brapi.dev/api/quote/${freeSymbols.join(',')}`);
+  if (!res.ok) return [];
+  const json = await res.json();
+  return (json.results || []).map((r) => ({
+    symbol: r.symbol,
+    name: r.longName || r.shortName || r.symbol,
+    currency: r.currency || 'BRL',
+    price: Number(r.regularMarketPrice || 0),
+    change: Number(r.regularMarketChange || 0),
+    changePercent: Number(r.regularMarketChangePercent || 0),
+    high52: Number(r.fiftyTwoWeekHigh || 0),
+    low52: Number(r.fiftyTwoWeekLow || 0)
+  }));
+}
+
+async function loadMarketData() {
+  try {
+    const [taxasRes, quotes] = await Promise.all([
+      fetch('https://brasilapi.com.br/api/taxas/v1').then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetchB3Quotes(['^BVSP', 'PETR4', 'VALE3', 'ITUB4', 'BBAS3', 'WEGE3', 'MXRF11', 'HGLG11', 'BOVA11', 'IVVB11'])
+    ]);
+
+    const selicObj = taxasRes.find((t) => t.nome === 'Selic');
+    const cdiObj = taxasRes.find((t) => t.nome === 'CDI');
+    const ipcaObj = taxasRes.find((t) => t.nome === 'IPCA');
+
+    if (selicObj) state.market.selic = Number(selicObj.valor);
+    if (cdiObj) state.market.cdi = Number(cdiObj.valor);
+    if (ipcaObj) state.market.ipca = Number(ipcaObj.valor);
+
+    document.getElementById('macro-selic').textContent = `${state.market.selic.toFixed(2)}% a.a.`;
+    document.getElementById('macro-cdi').textContent = `${state.market.cdi.toFixed(2)}% a.a.`;
+    document.getElementById('macro-ipca').textContent = `${state.market.ipca.toFixed(2)}% a.a.`;
+
+    const ibov = quotes.find((q) => q.symbol === '^BVSP');
+    if (ibov) {
+      const up = ibov.changePercent >= 0;
+      document.getElementById('macro-ibov').textContent = `${Number(ibov.price).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} pts`;
+      const varEl = document.getElementById('macro-ibov-var');
+      varEl.textContent = `${up ? '+' : ''}${ibov.changePercent.toFixed(2)}% hoje`;
+      varEl.className = up ? 'positive' : 'negative';
+    } else {
+      document.getElementById('macro-ibov').textContent = 'B3 Ativa';
+      document.getElementById('macro-ibov-var').textContent = 'Cotações em R$';
+    }
+
+    state.market.quotes = quotes.filter((q) => q.symbol !== '^BVSP');
+    const grid = document.getElementById('b3-quotes-grid');
+    grid.innerHTML = state.market.quotes.length
+      ? state.market.quotes.map(renderQuoteCard).join('')
+      : '<p class="empty-state">Não foi possível carregar cotações no momento.</p>';
+
+    renderOpportunities();
+    renderSimulator();
+  } catch {
+    renderOpportunities();
+    renderSimulator();
+  }
+}
+
+function setupBolsa() {
+  renderOpportunities();
+  renderSimulator();
+
+  document.getElementById('btn-refresh-market').addEventListener('click', loadMarketData);
+
+  document.getElementById('form-buscar-ticker').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const raw = document.getElementById('input-ticker').value.trim().toUpperCase();
+    if (!raw) return;
+
+    const resultBox = document.getElementById('ticker-search-result');
+    resultBox.classList.remove('hidden');
+    resultBox.innerHTML = '<p class="empty-state">Consultando cotação na B3...</p>';
+
+    const quotes = await fetchB3Quotes([raw]);
+    if (!quotes.length) {
+      resultBox.innerHTML = `<p class="empty-state">Ativo "${escapeHtml(raw)}" não encontrado na B3.</p>`;
+      return;
+    }
+    resultBox.innerHTML = `<div class="quotes-grid" style="margin-bottom:12px">${renderQuoteCard(quotes[0])}</div>`;
+  });
+
+  document.getElementById('tab-bolsa').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-invest-symbol]');
+    if (!btn) return;
+    const sym = btn.dataset.investSymbol;
+    const price = Number(btn.dataset.investPrice || 0);
+    const tipo = sym.endsWith('11') ? (sym === 'BOVA11' || sym === 'IVVB11' ? 'ETFs' : 'FIIs') : 'Ações';
+    prefillInvestmentForm(sym, tipo, 'B3', tipo === 'FIIs' ? 11.5 : 14.0, price > 0 ? price : '');
+  });
+
+  ['sim-inicial', 'sim-mensal', 'sim-meses', 'sim-modalidade', 'sim-taxa-custom'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', renderSimulator);
+    document.getElementById(id).addEventListener('change', renderSimulator);
+  });
+
+  document.getElementById('btn-usar-sobra').addEventListener('click', () => {
+    const scoped = getScopedData();
+    const ganhos = scoped.receitas.reduce((a, b) => a + Number(b.valor || 0), 0);
+    const gastos = scoped.gastos.reduce((a, b) => a + Number(b.valor || 0), 0);
+    const sobra = Math.max(ganhos - gastos, 0);
+    document.getElementById('sim-mensal').value = sobra.toFixed(0);
+    renderSimulator();
+  });
+
+  loadMarketData();
 }
 
 setupTabs();
