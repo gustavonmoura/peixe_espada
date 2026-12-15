@@ -470,7 +470,9 @@ function updateAuthUI(session) {
     const displayName = state.user.user_metadata?.nome || state.user.email;
     userBadge.textContent = displayName;
     authScreen.classList.add('hidden');
+    authScreen.hidden = true;
     appContent.classList.remove('hidden');
+    appContent.hidden = false;
     periodBadge.classList.remove('hidden');
     userBadge.classList.remove('hidden');
     refreshBtn.classList.remove('hidden');
@@ -481,7 +483,9 @@ function updateAuthUI(session) {
     state.receitas = [];
     state.investimentos = [];
     authScreen.classList.remove('hidden');
+    authScreen.hidden = false;
     appContent.classList.add('hidden');
+    appContent.hidden = true;
     periodBadge.classList.add('hidden');
     userBadge.classList.add('hidden');
     refreshBtn.classList.add('hidden');
@@ -547,20 +551,37 @@ function setupAuth() {
       password,
       options: { data: { nome } }
     });
-    submitBtn.disabled = false;
 
     if (error) {
+      submitBtn.disabled = false;
       showBanner(`Erro ao criar conta: ${error.message}`, 'error');
       return;
     }
 
-    formSignup.reset();
     if (data.session) {
-      showBanner('Conta criada e acesso liberado!', 'success');
-    } else {
-      showBanner('Conta criada! Verifique seu e-mail para confirmar o cadastro antes de entrar.', 'success');
-      tabLogin.click();
+      submitBtn.disabled = false;
+      formSignup.reset();
+      updateAuthUI(data.session);
+      showBanner('Conta criada! Bem-vindo ao seu painel de controle.', 'success');
+      return;
     }
+
+    // Se o projeto não retornou sessão imediata, tenta login direto
+    const loginRes = await supabase.auth.signInWithPassword({ email, password });
+    submitBtn.disabled = false;
+
+    if (loginRes.data?.session) {
+      formSignup.reset();
+      updateAuthUI(loginRes.data.session);
+      showBanner('Conta criada! Bem-vindo ao seu painel de controle.', 'success');
+      return;
+    }
+
+    formSignup.reset();
+    showBanner(
+      'Conta criada, mas o Supabase ainda está exigindo confirmação de e-mail. Confirme no e-mail enviado ou desative "Confirm email" no painel do Supabase (Authentication > Providers > Email) para entrar direto.',
+      'error'
+    );
   });
 
   document.getElementById('btn-logout').addEventListener('click', async () => {
