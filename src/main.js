@@ -137,7 +137,6 @@ function renderSummary() {
     : state.showAllMonths
       ? 'Todos os meses'
       : formatMonthLabel(state.viewMonth);
-  document.getElementById('periodo-ativo-badge').textContent = periodLabel;
 
   document.getElementById('kpi-total-ganhos').textContent = formatCurrency(totalGanhos);
   document.getElementById('kpi-ganhos-meta').textContent = `${scoped.receitas.length} receita(s)`;
@@ -468,21 +467,15 @@ function updateAuthUI(session) {
 
   const authScreen = document.getElementById('auth-screen');
   const appContent = document.getElementById('app-content');
-  const periodBadge = document.getElementById('periodo-ativo-badge');
-  const userBadge = document.getElementById('user-badge');
   const refreshBtn = document.getElementById('btn-refresh');
   const logoutBtn = document.getElementById('btn-logout');
 
   if (state.user) {
-    const displayName = state.user.user_metadata?.nome || state.user.email;
-    userBadge.textContent = displayName;
     applyProfileToUI(loadSavedProfile(state.user));
     authScreen.classList.add('hidden');
     authScreen.hidden = true;
     appContent.classList.remove('hidden');
     appContent.hidden = false;
-    periodBadge.classList.remove('hidden');
-    userBadge.classList.remove('hidden');
     refreshBtn.classList.remove('hidden');
     logoutBtn.classList.remove('hidden');
     loadAllData();
@@ -494,8 +487,6 @@ function updateAuthUI(session) {
     authScreen.hidden = false;
     appContent.classList.add('hidden');
     appContent.hidden = true;
-    periodBadge.classList.add('hidden');
-    userBadge.classList.add('hidden');
     refreshBtn.classList.add('hidden');
     logoutBtn.classList.add('hidden');
   }
@@ -788,6 +779,15 @@ function setupActions() {
     state.showAllMonths = false;
     state.selectedDay = null;
     renderAll();
+  });
+
+  const toggleMonthsBtn = document.getElementById('btn-toggle-months');
+  const monthsList = document.getElementById('months-list');
+  const toggleChevron = document.getElementById('months-toggle-icon');
+  toggleMonthsBtn.addEventListener('click', () => {
+    const collapsed = monthsList.classList.toggle('hidden');
+    toggleMonthsBtn.setAttribute('aria-expanded', String(!collapsed));
+    toggleChevron.textContent = collapsed ? '▸' : '▾';
   });
 
   setupBolsa();
@@ -1319,8 +1319,6 @@ function setupProfileCustomizer() {
           theme_id: draft.themeId
         }
       });
-      const displayName = draft.nome || state.user.email;
-      document.getElementById('user-badge').textContent = displayName;
     }
 
     modal.classList.add('hidden');
