@@ -180,6 +180,22 @@
           </div>
           <strong id="comparison-status" class="comparison-badge">Equilibrado</strong>
         </div>
+        <div class="comparison-formula" aria-live="polite">
+          <span class="formula-part">
+            <small>Ganhos</small>
+            <strong id="formula-ganhos" class="positive">R$ 0,00</strong>
+          </span>
+          <span class="formula-op">−</span>
+          <span class="formula-part">
+            <small>Gastos</small>
+            <strong id="formula-gastos" class="negative">R$ 0,00</strong>
+          </span>
+          <span class="formula-op">=</span>
+          <span class="formula-part formula-result">
+            <small>Resultado (X)</small>
+            <strong id="formula-resultado">R$ 0,00</strong>
+          </span>
+        </div>
         <div class="comparison-bar-track" aria-hidden="true">
           <div id="comparison-bar-gastos" class="comparison-bar-fill" style="width: 0%"></div>
         </div>
@@ -195,6 +211,8 @@
           <nav class="tabs" aria-label="Módulos financeiros">
             <button class="tab-btn active" data-tab="gastos" type="button">Controle de Gastos</button>
             <button class="tab-btn" data-tab="ganhos" type="button">Ganhos / Receitas</button>
+            <button class="tab-btn" data-tab="proximo-mes" type="button">Contas do Mês Seguinte</button>
+            <button class="tab-btn" data-tab="resumo-dicas" type="button">Resumo &amp; Dicas</button>
             <button class="tab-btn" data-tab="investimentos" type="button">Controle de Investimentos</button>
             <button class="tab-btn" data-tab="bolsa" type="button">Bolsa &amp; Oportunidades</button>
           </nav>
@@ -222,6 +240,7 @@
                           <option value="Alimentação">Alimentação (Mercado / Delivery)</option>
                           <option value="Contas Fixas">Contas Fixas (Luz / Água / Internet)</option>
                           <option value="Transporte">Transporte (Combustível / App)</option>
+                          <option value="UBER/99">UBER/99</option>
                           <option value="Saúde">Saúde (Farmácia / Plano)</option>
                           <option value="Educação">Educação (Cursos / Livros)</option>
                           <option value="Lazer">Lazer (Streaming / Passeios)</option>
@@ -281,6 +300,7 @@
                           <option value="Alimentação">Alimentação</option>
                           <option value="Contas Fixas">Contas Fixas</option>
                           <option value="Transporte">Transporte</option>
+                          <option value="UBER/99">UBER/99</option>
                           <option value="Saúde">Saúde</option>
                           <option value="Educação">Educação</option>
                           <option value="Lazer">Lazer</option>
@@ -319,6 +339,7 @@
                           <option value="Renda Extra">Renda Extra / Freelance</option>
                           <option value="Rendimentos">Rendimentos / Dividendos</option>
                           <option value="Reembolso">Reembolso</option>
+                          <option value="PESSOAS">PESSOAS</option>
                           <option value="Outros">Outros</option>
                         </select>
                       </label>
@@ -352,6 +373,155 @@
                     <div id="lista-receitas" class="records-list">
                       <p class="empty-state">Carregando ganhos...</p>
                     </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Aba Contas do Mês Seguinte -->
+            <section id="tab-proximo-mes" class="tab-panel">
+              <div class="panel-grid">
+                <div class="card">
+                  <h2>Adicionar Conta do Mês Seguinte</h2>
+                  <p class="hint">Planeje as contas previstas para o próximo mês (clique para preencher):</p>
+                  <div id="quick-contas" class="quick-chips"></div>
+
+                  <form id="form-conta" class="stack-form">
+                    <label>
+                      Descrição
+                      <input id="conta-descricao" type="text" placeholder="Ex: Fatura Nubank, Netflix, Dízimo, Clube" required />
+                    </label>
+
+                    <div class="row-2">
+                      <label>
+                        Categoria
+                        <select id="conta-categoria" required>
+                          <option value="Pessoas">Pessoas</option>
+                          <option value="Cartão de Crédito">Cartão de Crédito</option>
+                          <option value="Dízimo">Dízimo</option>
+                          <option value="Streaming">Streaming</option>
+                          <option value="Sócio (Parque Aquático / Clubes)">Sócio (Parque Aquático / Clubes)</option>
+                          <option value="Outros">Outros</option>
+                        </select>
+                      </label>
+
+                      <label>
+                        Valor Previsto (R$)
+                        <input id="conta-valor" type="number" step="0.01" min="0.01" placeholder="0,00" required />
+                      </label>
+                    </div>
+
+                    <div class="row-2">
+                      <label>
+                        Forma de Pagamento
+                        <select id="conta-pagamento" required>
+                          <option value="PIX">PIX</option>
+                          <option value="Cartão de Crédito">Cartão de Crédito</option>
+                          <option value="Cartão de Débito">Cartão de Débito</option>
+                          <option value="Boleto">Boleto</option>
+                          <option value="Débito Automático">Débito Automático</option>
+                          <option value="Dinheiro">Dinheiro</option>
+                        </select>
+                      </label>
+
+                      <label>
+                        Vencimento (Próximo Mês)
+                        <input id="conta-data" type="date" required />
+                      </label>
+                    </div>
+
+                    <label class="checkbox-row">
+                      <input id="conta-recorrente" type="checkbox" checked />
+                      <span>Conta fixa / recorrente mensal</span>
+                    </label>
+
+                    <button type="submit" class="btn-primary">Cadastrar Conta do Próximo Mês</button>
+                  </form>
+                </div>
+
+                <div class="stack-col">
+                  <div class="card">
+                    <div class="card-header">
+                      <h2>Total Previsto por Categoria</h2>
+                      <strong id="contas-total-badge" class="comparison-badge negative">R$ 0,00</strong>
+                    </div>
+                    <p id="contas-mes-label" class="hint" style="margin-top:-6px">Planejamento para o próximo mês</p>
+                    <div id="contas-breakdown" class="breakdown-list">
+                      <p class="empty-state">Carregando categorias...</p>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-header">
+                      <h2>Contas Planejadas</h2>
+                      <div class="header-actions">
+                        <select id="filtro-categoria-conta" aria-label="Filtrar contas por categoria">
+                          <option value="Todas">Todas as categorias</option>
+                          <option value="Pessoas">Pessoas</option>
+                          <option value="Cartão de Crédito">Cartão de Crédito</option>
+                          <option value="Dízimo">Dízimo</option>
+                          <option value="Streaming">Streaming</option>
+                          <option value="Sócio (Parque Aquático / Clubes)">Sócio (Parque Aquático / Clubes)</option>
+                          <option value="Outros">Outros</option>
+                        </select>
+                        <button id="btn-zerar-contas" class="btn-danger-outline" type="button">Zerar Contas</button>
+                      </div>
+                    </div>
+                    <div id="lista-contas" class="records-list">
+                      <p class="empty-state">Carregando contas do próximo mês...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Aba Resumo dos Gastos & Dicas -->
+            <section id="tab-resumo-dicas" class="tab-panel">
+              <div class="stack-col">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Resumo dos Gastos &amp; Dicas de Economia</h2>
+                      <p id="dicas-subtitle" class="hint" style="margin:0">Análise automática das suas despesas no período selecionado</p>
+                    </div>
+                    <strong id="dicas-saude-badge" class="comparison-badge">Sem dados</strong>
+                  </div>
+
+                  <div class="market-macro-grid">
+                    <div class="macro-pill">
+                      <span>Total de Gastos</span>
+                      <strong id="dicas-total-gastos" class="negative">R$ 0,00</strong>
+                      <small id="dicas-pct-renda">0% da renda</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>Maior Categoria</span>
+                      <strong id="dicas-maior-cat">—</strong>
+                      <small id="dicas-maior-cat-valor">R$ 0,00</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>Economia Potencial (20%)</span>
+                      <strong id="dicas-economia-potencial" class="positive">R$ 0,00</strong>
+                      <small>Cortando 20% dos variáveis</small>
+                    </div>
+                    <div class="macro-pill">
+                      <span>Previsão Próximo Mês</span>
+                      <strong id="dicas-prox-mes" class="negative">R$ 0,00</strong>
+                      <small id="dicas-prox-mes-meta">0 conta(s) planejada(s)</small>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <h2>Dicas: Onde você deveria gastar menos</h2>
+                  <div id="dicas-lista" class="tips-grid">
+                    <p class="empty-state">Cadastre seus gastos para receber dicas personalizadas.</p>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <h2>Ranking Completo de Gastos por Categoria</h2>
+                  <div id="dicas-ranking" class="breakdown-list">
+                    <p class="empty-state">Nenhum gasto no período selecionado.</p>
                   </div>
                 </div>
               </div>

@@ -175,6 +175,109 @@ h2 {
   border: 1px solid var(--border);
 }
 
+.comparison-badge.positive {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.comparison-badge.negative {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
+.comparison-badge.warning {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.comparison-formula {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid var(--border);
+}
+
+.formula-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 110px;
+}
+
+.formula-part small {
+  font-size: 0.74rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.formula-part strong {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.formula-result strong {
+  font-size: 1.32rem;
+}
+
+.formula-op {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tips-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.tip-card {
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tip-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.tip-action {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.tip-saving {
+  margin-top: auto;
+  font-size: 0.86rem;
+}
+
+.badge.negative {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+
+.badge.warning {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
 .comparison-bar-track {
   width: 100%;
   height: 12px;

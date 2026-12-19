@@ -6,9 +6,33 @@ const PRINCIPAIS_GASTOS = [
   { label: 'Supermercado', descricao: 'Supermercado', categoria: 'Alimentação', pagamento: 'Cartão de Crédito', recorrente: false },
   { label: 'Luz / Água / Internet', descricao: 'Contas da casa', categoria: 'Contas Fixas', pagamento: 'Boleto', recorrente: true },
   { label: 'Combustível / Transporte', descricao: 'Combustível ou transporte', categoria: 'Transporte', pagamento: 'Cartão de Débito', recorrente: false },
+  { label: 'UBER / 99', descricao: 'Corrida UBER / 99', categoria: 'UBER/99', pagamento: 'Cartão de Crédito', recorrente: false },
   { label: 'Farmácia / Saúde', descricao: 'Farmácia e cuidados médicos', categoria: 'Saúde', pagamento: 'PIX', recorrente: false },
   { label: 'Assinaturas / Lazer', descricao: 'Streaming e lazer', categoria: 'Lazer', pagamento: 'Cartão de Crédito', recorrente: true }
 ];
+
+const PRINCIPAIS_CONTAS = [
+  { label: 'Pessoas', descricao: 'Pagamento / ajuda a pessoa', categoria: 'Pessoas', pagamento: 'PIX', recorrente: false },
+  { label: 'Cartão de Crédito', descricao: 'Fatura do cartão de crédito', categoria: 'Cartão de Crédito', pagamento: 'Boleto', recorrente: true },
+  { label: 'Dízimo', descricao: 'Dízimo mensal', categoria: 'Dízimo', pagamento: 'PIX', recorrente: true },
+  { label: 'Streaming', descricao: 'Assinatura de streaming', categoria: 'Streaming', pagamento: 'Cartão de Crédito', recorrente: true },
+  { label: 'Sócio (Parque / Clube)', descricao: 'Mensalidade sócio parque aquático / clube', categoria: 'Sócio (Parque Aquático / Clubes)', pagamento: 'Boleto', recorrente: true }
+];
+
+const CATEGORIAS_VARIAVEIS = new Set(['UBER/99', 'Lazer', 'Compras', 'Alimentação', 'Outros']);
+
+const DICAS_POR_CATEGORIA = {
+  'UBER/99': 'Agrupe compromissos no mesmo trajeto, compare preços entre Uber e 99 antes de pedir e avalie transporte público ou carona em horários de tarifa dinâmica.',
+  'Lazer': 'Defina um teto mensal para passeios e revise assinaturas pouco usadas. Troque parte dos programas pagos por opções gratuitas.',
+  'Compras': 'Adote a regra das 48 horas antes de compras não essenciais e desative notificações de promoções em aplicativos.',
+  'Alimentação': 'Planeje o cardápio semanal antes de ir ao mercado, leve lista fechada e reduza pedidos de delivery nos dias úteis.',
+  'Transporte': 'Revise gastos com combustível, evite arrancadas bruscas e avalie alternativas mais econômicas para trajetos curtos.',
+  'Moradia': 'Negocie taxas de condomínio/aluguel na renovação e acompanhe oportunidades de reduzir custos fixos residenciais.',
+  'Contas Fixas': 'Renegocie planos de internet/celular anualmente e monitore o consumo de energia e água para evitar desperdícios.',
+  'Saúde': 'Compare preços de medicamentos genéricos e verifique descontos em farmácias pelo CPF ou plano de saúde.',
+  'Educação': 'Priorize cursos com maior retorno prático e aproveite conteúdos gratuitos de qualidade antes de assinar novas plataformas.',
+  'Outros': 'Detalhe melhor os gastos em "Outros" para identificar pequenos vazamentos recorrentes no orçamento.'
+};
 
 const MESES_PT = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -22,6 +46,7 @@ const state = {
   user: null,
   gastos: [],
   receitas: [],
+  contasProximoMes: [],
   investimentos: [],
   viewMonth: currentYearMonth, // YYYY-MM usado para desenhar o calendário
   showAllMonths: false,
@@ -58,6 +83,11 @@ const escapeHtml = (value) =>
     .replaceAll("'", '&#39;');
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
+
+function nextMonthDefaultIso() {
+  const nextYm = shiftYearMonth(currentYearMonth, 1);
+  return `${nextYm}-05`;
+}
 
 function shiftYearMonth(ym, delta) {
   const [y, m] = ym.split('-').map(Number);
@@ -123,6 +153,26 @@ function setupQuickExpenses() {
   });
 }
 
+function setupQuickContas() {
+  const container = document.getElementById('quick-contas');
+  container.innerHTML = PRINCIPAIS_CONTAS.map(
+    (item, idx) => `<button type="button" class="chip-btn" data-quick-conta-idx="${idx}">${escapeHtml(item.label)}</button>`
+  ).join('');
+
+  container.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-quick-conta-idx]');
+    if (!btn) return;
+    const item = PRINCIPAIS_CONTAS[Number(btn.dataset.quickContaIdx)];
+    if (!item) return;
+
+    document.getElementById('conta-descricao').value = item.descricao;
+    document.getElementById('conta-categoria').value = item.categoria;
+    document.getElementById('conta-pagamento').value = item.pagamento;
+    document.getElementById('conta-recorrente').checked = item.recorrente;
+    document.getElementById('conta-valor').focus();
+  });
+}
+
 function renderSummary() {
   const scoped = getScopedData();
   const totalGanhos = scoped.receitas.reduce((acc, r) => acc + Number(r.valor || 0), 0);
@@ -166,6 +216,14 @@ function renderSummary() {
 
   // Barra comparativa Ganhos vs Gastos
   document.getElementById('comparison-subtitle').textContent = `Comparativo em: ${periodLabel}`;
+
+  // Fórmula explícita: Ganhos − Gastos = X
+  document.getElementById('formula-ganhos').textContent = formatCurrency(totalGanhos);
+  document.getElementById('formula-gastos').textContent = formatCurrency(totalGastos);
+  const formulaResEl = document.getElementById('formula-resultado');
+  formulaResEl.textContent = formatCurrency(saldo);
+  formulaResEl.className = saldo >= 0 ? 'positive' : 'negative';
+
   const barPct = totalGanhos > 0 ? Math.min((totalGastos / totalGanhos) * 100, 100) : totalGastos > 0 ? 100 : 0;
   document.getElementById('comparison-bar-gastos').style.width = `${barPct}%`;
 
@@ -410,10 +468,205 @@ function renderCalendar() {
   monthsListEl.innerHTML = monthItems.join('');
 }
 
+function renderContasProximoMes() {
+  const contas = state.contasProximoMes;
+  const filterValue = document.getElementById('filtro-categoria-conta').value;
+  const filtered = filterValue === 'Todas' ? contas : contas.filter((item) => item.categoria === filterValue);
+
+  const totalContas = contas.reduce((acc, c) => acc + Number(c.valor || 0), 0);
+  const nextYm = shiftYearMonth(currentYearMonth, 1);
+
+  document.getElementById('contas-total-badge').textContent = formatCurrency(totalContas);
+  document.getElementById('contas-mes-label').textContent = `Referência principal: ${formatMonthLabel(nextYm)} • ${contas.length} conta(s) cadastrada(s)`;
+
+  const byCategory = contas.reduce((acc, c) => {
+    acc[c.categoria] = (acc[c.categoria] || 0) + Number(c.valor || 0);
+    return acc;
+  }, {});
+  renderBreakdown('contas-breakdown', byCategory, totalContas, false);
+
+  const listEl = document.getElementById('lista-contas');
+  if (!filtered.length) {
+    listEl.innerHTML = '<p class="empty-state">Nenhuma conta do próximo mês cadastrada para este filtro.</p>';
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map(
+      (c) => `
+      <div class="record-item">
+        <div>
+          <div class="record-title">${escapeHtml(c.descricao)}</div>
+          <div class="record-meta">
+            <span class="badge">${escapeHtml(c.categoria)}</span>
+            ${c.recorrente ? '<span class="badge recurring">Recorrente</span>' : ''}
+            <span>${escapeHtml(c.forma_pagamento)}</span>
+            <span>• Vence em ${escapeHtml(formatDate(c.data_vencimento))}</span>
+          </div>
+        </div>
+        <div class="record-right">
+          <div class="record-amount">
+            <strong class="negative">-${formatCurrency(c.valor)}</strong>
+          </div>
+          <button class="delete-item-btn" data-delete-table="contas_proximo_mes" data-delete-id="${c.id}" title="Excluir conta" type="button">×</button>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function renderResumoEDicas() {
+  const scoped = getScopedData();
+  const totalGanhos = scoped.receitas.reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const totalGastos = scoped.gastos.reduce((acc, g) => acc + Number(g.valor || 0), 0);
+  const totalProxMes = state.contasProximoMes.reduce((acc, c) => acc + Number(c.valor || 0), 0);
+
+  const periodLabel = state.selectedDay
+    ? `Dia ${formatDate(state.selectedDay)}`
+    : state.showAllMonths
+      ? 'Todos os meses'
+      : formatMonthLabel(state.viewMonth);
+
+  document.getElementById('dicas-subtitle').textContent = `Análise automática em: ${periodLabel}`;
+  document.getElementById('dicas-total-gastos').textContent = formatCurrency(totalGastos);
+
+  const pctRenda = totalGanhos > 0 ? (totalGastos / totalGanhos) * 100 : 0;
+  document.getElementById('dicas-pct-renda').textContent =
+    totalGanhos > 0 ? `${pctRenda.toFixed(1)}% da renda comprometida` : 'Cadastre ganhos para calcular %';
+
+  document.getElementById('dicas-prox-mes').textContent = formatCurrency(totalProxMes);
+  document.getElementById('dicas-prox-mes-meta').textContent = `${state.contasProximoMes.length} conta(s) planejada(s)`;
+
+  const byCategory = scoped.gastos.reduce((acc, g) => {
+    acc[g.categoria] = (acc[g.categoria] || 0) + Number(g.valor || 0);
+    return acc;
+  }, {});
+  const sorted = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+
+  const saudeBadge = document.getElementById('dicas-saude-badge');
+  if (totalGastos === 0) {
+    saudeBadge.textContent = 'Sem gastos no período';
+    saudeBadge.className = 'comparison-badge';
+    document.getElementById('dicas-maior-cat').textContent = '—';
+    document.getElementById('dicas-maior-cat-valor').textContent = 'R$ 0,00';
+    document.getElementById('dicas-economia-potencial').textContent = 'R$ 0,00';
+    document.getElementById('dicas-lista').innerHTML =
+      '<p class="empty-state">Cadastre seus gastos na aba "Controle de Gastos" para receber dicas sobre onde gastar menos.</p>';
+    document.getElementById('dicas-ranking').innerHTML =
+      '<p class="empty-state">Nenhum gasto no período selecionado.</p>';
+    return;
+  }
+
+  const [topCat, topVal] = sorted[0];
+  document.getElementById('dicas-maior-cat').textContent = topCat;
+  document.getElementById('dicas-maior-cat-valor').textContent =
+    `${formatCurrency(topVal)} (${((topVal / totalGastos) * 100).toFixed(1)}%)`;
+
+  const totalVariaveis = sorted
+    .filter(([cat]) => CATEGORIAS_VARIAVEIS.has(cat))
+    .reduce((acc, [, val]) => acc + val, 0);
+  const economiaPotencial = totalVariaveis * 0.2;
+  document.getElementById('dicas-economia-potencial').textContent = formatCurrency(economiaPotencial);
+
+  if (totalGanhos > 0) {
+    if (pctRenda > 100) {
+      saudeBadge.textContent = 'Alerta: gastando mais que ganha';
+      saudeBadge.className = 'comparison-badge negative';
+    } else if (pctRenda > 80) {
+      saudeBadge.textContent = 'Atenção: margem apertada';
+      saudeBadge.className = 'comparison-badge warning';
+    } else {
+      saudeBadge.textContent = 'Saudável: sobrando no mês';
+      saudeBadge.className = 'comparison-badge positive';
+    }
+  } else {
+    saudeBadge.textContent = 'Análise por categoria';
+    saudeBadge.className = 'comparison-badge';
+  }
+
+  // Ranking completo
+  document.getElementById('dicas-ranking').innerHTML = sorted
+    .map(([cat, amount]) => {
+      const pctGasto = (amount / totalGastos) * 100;
+      const pctRendaCat = totalGanhos > 0 ? ` • ${((amount / totalGanhos) * 100).toFixed(1)}% da renda` : '';
+      return `
+        <div class="breakdown-item">
+          <div class="breakdown-top">
+            <span>${escapeHtml(cat)} ${CATEGORIAS_VARIAVEIS.has(cat) ? '<span class="badge recurring">Variável</span>' : '<span class="badge">Essencial</span>'}</span>
+            <strong>${formatCurrency(amount)} (${pctGasto.toFixed(1)}% dos gastos${pctRendaCat})</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width: ${Math.min(pctGasto, 100)}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  // Dicas priorizando variáveis com maior peso e o maior gasto geral
+  const dicas = [];
+  const variaveisSorted = sorted.filter(([cat]) => CATEGORIAS_VARIAVEIS.has(cat));
+
+  variaveisSorted.slice(0, 3).forEach(([cat, amount], idx) => {
+    const pct = (amount / totalGastos) * 100;
+    const economia20 = amount * 0.2;
+    const prioridade = idx === 0 ? 'Prioridade alta' : 'Dica de economia';
+    dicas.push({
+      titulo: `Reduza gastos em ${cat}`,
+      badge: prioridade,
+      badgeClass: idx === 0 ? 'negative' : 'recurring',
+      resumo: `${cat} representa ${pct.toFixed(1)}% dos seus gastos (${formatCurrency(amount)}).`,
+      acao: DICAS_POR_CATEGORIA[cat] || 'Estabeleça um limite mensal menor para esta categoria.',
+      economia: `Cortando 20%, você economiza cerca de ${formatCurrency(economia20)}/mês.`
+    });
+  });
+
+  if (!CATEGORIAS_VARIAVEIS.has(topCat)) {
+    dicas.unshift({
+      titulo: `Seu maior gasto atual é ${topCat}`,
+      badge: 'Maior impacto',
+      badgeClass: 'negative',
+      resumo: `${topCat} soma ${formatCurrency(topVal)} (${((topVal / totalGastos) * 100).toFixed(1)}% do total).`,
+      acao: DICAS_POR_CATEGORIA[topCat] || 'Revise os contratos e lançamentos dessa categoria.',
+      economia: `Uma redução de 10% aqui libera ${formatCurrency(topVal * 0.1)} no orçamento.`
+    });
+  }
+
+  if (totalGanhos > 0 && totalProxMes > totalGanhos * 0.6) {
+    dicas.push({
+      titulo: 'Atenção às Contas do Mês Seguinte',
+      badge: 'Planejamento',
+      badgeClass: 'warning',
+      resumo: `Suas contas previstas para o próximo mês (${formatCurrency(totalProxMes)}) já comprometem ${((totalProxMes / totalGanhos) * 100).toFixed(1)}% dos ganhos do período.`,
+      acao: 'Revise faturas de cartão de crédito, streamings e sócios/clubes antes do fechamento do mês.',
+      economia: 'Antecipar cortes evita entrar no vermelho no mês seguinte.'
+    });
+  }
+
+  document.getElementById('dicas-lista').innerHTML = dicas
+    .map(
+      (d) => `
+      <article class="tip-card">
+        <div class="opp-meta">
+          <span class="badge ${d.badgeClass}">${escapeHtml(d.badge)}</span>
+        </div>
+        <h3>${escapeHtml(d.titulo)}</h3>
+        <p class="hint" style="margin:4px 0 6px">${escapeHtml(d.resumo)}</p>
+        <p class="tip-action">${escapeHtml(d.acao)}</p>
+        <strong class="positive tip-saving">${escapeHtml(d.economia)}</strong>
+      </article>
+    `
+    )
+    .join('');
+}
+
 function renderAll() {
   renderSummary();
   renderGastos();
   renderReceitas();
+  renderContasProximoMes();
+  renderResumoEDicas();
   renderInvestimentos();
   renderCalendar();
 }
@@ -421,9 +674,10 @@ function renderAll() {
 async function loadAllData() {
   if (!state.user) return;
 
-  const [gastosRes, receitasRes, invRes] = await Promise.all([
+  const [gastosRes, receitasRes, contasRes, invRes] = await Promise.all([
     supabase.from('gastos').select('*').order('data_gasto', { ascending: false }).order('id', { ascending: false }),
     supabase.from('receitas').select('*').order('data_receita', { ascending: false }).order('id', { ascending: false }),
+    supabase.from('contas_proximo_mes').select('*').order('data_vencimento', { ascending: true }).order('id', { ascending: false }),
     supabase.from('investimentos').select('*').order('data_aporte', { ascending: false }).order('id', { ascending: false })
   ]);
 
@@ -435,6 +689,10 @@ async function loadAllData() {
     showBanner(`Erro ao carregar ganhos: ${receitasRes.error.message}`, 'error');
     return;
   }
+  if (contasRes.error) {
+    showBanner(`Erro ao carregar contas do próximo mês: ${contasRes.error.message}`, 'error');
+    return;
+  }
   if (invRes.error) {
     showBanner(`Erro ao carregar investimentos: ${invRes.error.message}`, 'error');
     return;
@@ -442,6 +700,7 @@ async function loadAllData() {
 
   state.gastos = gastosRes.data || [];
   state.receitas = receitasRes.data || [];
+  state.contasProximoMes = contasRes.data || [];
   state.investimentos = invRes.data || [];
   renderAll();
 }
@@ -482,6 +741,7 @@ function updateAuthUI(session) {
   } else {
     state.gastos = [];
     state.receitas = [];
+    state.contasProximoMes = [];
     state.investimentos = [];
     authScreen.classList.remove('hidden');
     authScreen.hidden = false;
@@ -601,6 +861,7 @@ function setupAuth() {
 function setupActions() {
   document.getElementById('gasto-data').value = todayIso();
   document.getElementById('receita-data').value = todayIso();
+  document.getElementById('conta-data').value = nextMonthDefaultIso();
   document.getElementById('inv-data').value = todayIso();
 
   document.getElementById('form-gasto').addEventListener('submit', async (event) => {
@@ -661,6 +922,38 @@ function setupActions() {
     form.reset();
     document.getElementById('receita-data').value = todayIso();
     showBanner('Ganho cadastrado com sucesso!', 'success');
+    await loadAllData();
+  });
+
+  document.getElementById('form-conta').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    hideBanner();
+
+    const payload = {
+      user_id: state.user.id,
+      descricao: document.getElementById('conta-descricao').value.trim(),
+      categoria: document.getElementById('conta-categoria').value,
+      valor: Number(document.getElementById('conta-valor').value),
+      forma_pagamento: document.getElementById('conta-pagamento').value,
+      recorrente: document.getElementById('conta-recorrente').checked,
+      data_vencimento: document.getElementById('conta-data').value
+    };
+
+    const { error } = await supabase.from('contas_proximo_mes').insert([payload]);
+    submitBtn.disabled = false;
+
+    if (error) {
+      showBanner(`Erro ao cadastrar conta do próximo mês: ${error.message}`, 'error');
+      return;
+    }
+
+    form.reset();
+    document.getElementById('conta-data').value = nextMonthDefaultIso();
+    document.getElementById('conta-recorrente').checked = true;
+    showBanner('Conta do próximo mês cadastrada com sucesso!', 'success');
     await loadAllData();
   });
 
@@ -726,10 +1019,12 @@ function setupActions() {
   // Botões de zerar
   document.getElementById('btn-zerar-gastos').addEventListener('click', () => resetTable('gastos', 'gastos'));
   document.getElementById('btn-zerar-receitas').addEventListener('click', () => resetTable('receitas', 'ganhos'));
+  document.getElementById('btn-zerar-contas').addEventListener('click', () => resetTable('contas_proximo_mes', 'contas do próximo mês'));
   document.getElementById('btn-zerar-investimentos').addEventListener('click', () => resetTable('investimentos', 'investimentos'));
 
   // Filtros e atualização
   document.getElementById('filtro-categoria').addEventListener('change', renderGastos);
+  document.getElementById('filtro-categoria-conta').addEventListener('change', renderContasProximoMes);
   document.getElementById('filtro-tipo-inv').addEventListener('change', renderInvestimentos);
   document.getElementById('btn-refresh').addEventListener('click', async () => {
     hideBanner();
@@ -1328,6 +1623,7 @@ function setupProfileCustomizer() {
 
 setupTabs();
 setupQuickExpenses();
+setupQuickContas();
 setupActions();
 setupAuth();
 setupProfileCustomizer();
