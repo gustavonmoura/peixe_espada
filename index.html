@@ -210,6 +210,7 @@
         <div class="main-column">
           <nav class="tabs" aria-label="Módulos financeiros">
             <button class="tab-btn active" data-tab="gastos" type="button">Controle de Gastos</button>
+            <button class="tab-btn" data-tab="importar-extrato" type="button">Importar Extrato</button>
             <button class="tab-btn" data-tab="ganhos" type="button">Ganhos / Receitas</button>
             <button class="tab-btn" data-tab="proximo-mes" type="button">Contas do Mês Seguinte</button>
             <button class="tab-btn" data-tab="resumo-dicas" type="button">Resumo &amp; Dicas</button>
@@ -245,6 +246,11 @@
                           <option value="Educação">Educação (Cursos / Livros)</option>
                           <option value="Lazer">Lazer (Streaming / Passeios)</option>
                           <option value="Compras">Compras (Roupas / Casa)</option>
+                          <option value="Pessoas">Pessoas (Ajuda / Família)</option>
+                          <option value="Cartão de Crédito">Cartão de Crédito (Fatura)</option>
+                          <option value="Dízimo">Dízimo</option>
+                          <option value="Streaming">Streaming</option>
+                          <option value="Sócio (Parque Aquático / Clubes)">Sócio (Parque / Clube)</option>
                           <option value="Outros">Outros</option>
                         </select>
                       </label>
@@ -305,6 +311,11 @@
                           <option value="Educação">Educação</option>
                           <option value="Lazer">Lazer</option>
                           <option value="Compras">Compras</option>
+                          <option value="Pessoas">Pessoas</option>
+                          <option value="Cartão de Crédito">Cartão de Crédito</option>
+                          <option value="Dízimo">Dízimo</option>
+                          <option value="Streaming">Streaming</option>
+                          <option value="Sócio (Parque Aquático / Clubes)">Sócio (Parque / Clube)</option>
                           <option value="Outros">Outros</option>
                         </select>
                         <button id="btn-zerar-gastos" class="btn-danger-outline" type="button">Zerar Gastos</button>
@@ -313,6 +324,52 @@
                     <div id="lista-gastos" class="records-list">
                       <p class="empty-state">Carregando gastos...</p>
                     </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Aba Importar Extrato -->
+            <section id="tab-importar-extrato" class="tab-panel">
+              <div class="stack-col">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Importar Extrato Bancário</h2>
+                      <p class="hint" style="margin:0">Envie o extrato como ele foi baixado do banco. O sistema lê o arquivo, identifica cada lançamento e já separa em gasto ou ganho e na categoria certa.</p>
+                    </div>
+                  </div>
+
+                  <div id="import-dropzone" class="import-dropzone">
+                    <p class="import-dropzone-title">Arraste o arquivo do extrato aqui</p>
+                    <p class="hint">Formatos aceitos: PDF, OFX, QIF, CSV, TXT, HTML e planilhas Excel (XLS / XLSX).</p>
+                    <label class="btn-secondary import-file-btn" for="import-file" tabindex="0">Selecionar arquivo do extrato</label>
+                    <input id="import-file" class="hidden" type="file" />
+                    <p id="import-file-label" class="hint" style="margin-top:8px">Nenhum arquivo selecionado.</p>
+                  </div>
+
+                  <details class="import-paste-details">
+                    <summary>Prefiro colar o texto do extrato</summary>
+                    <textarea id="import-paste" class="import-paste-area" rows="8" placeholder="Cole aqui as linhas do extrato (uma por linha), copiadas do internet banking ou do PDF."></textarea>
+                    <button id="btn-import-parse-text" class="btn-secondary" type="button">Interpretar texto colado</button>
+                  </details>
+
+                  <p id="import-status" class="hint"></p>
+                </div>
+
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h2>Lançamentos Encontrados</h2>
+                      <p id="import-summary" class="hint" style="margin:0">Nenhum extrato interpretado ainda.</p>
+                    </div>
+                    <div class="header-actions">
+                      <button id="btn-import-clear" class="btn-danger-outline" type="button" disabled>Limpar Prévia</button>
+                      <button id="btn-import-confirm" class="btn-primary" type="button" disabled>Importar Selecionados</button>
+                    </div>
+                  </div>
+                  <div id="import-preview" class="records-list">
+                    <p class="empty-state">A prévia dos lançamentos aparece aqui após enviar o extrato. Confira as categorias sugeridas, ajuste o que quiser e importe.</p>
                   </div>
                 </div>
               </div>

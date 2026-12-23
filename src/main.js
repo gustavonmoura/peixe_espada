@@ -1,5 +1,6 @@
 import './style.css';
 import { supabase } from './supabaseClient.js';
+import { parseStatementFile, parseStatementText, classifyTransaction } from './statementImport.js';
 
 const PRINCIPAIS_GASTOS = [
   { label: 'Aluguel / Condomínio', descricao: 'Aluguel e condomínio', categoria: 'Moradia', pagamento: 'PIX', recorrente: true },
@@ -1429,6 +1430,311 @@ function setupBolsa() {
   loadMarketData();
 }
 
+// ===== Importação de extratos bancários (qualquer formato comum) =====
+
+const IMPORT_GASTO_CATEGORIAS = [
+  'Moradia', 'Alimentação', 'Contas Fixas', 'Transporte', 'UBER/99', 'Saúde',
+  'Educação', 'Lazer', 'Compras', 'Pessoas', 'Cartão de Crédito', 'Dízimo',
+  'Streaming', 'Sócio (Parque Aquático / Clubes)', 'Outros'
+];
+const IMPORT_RECEITA_CATEGORIAS = ['Salário', 'Renda Extra', 'Rendimentos', 'Reembolso', 'PESSOAS', 'Outros'];
+const IMPORT_PAGAMENTOS = ['PIX', 'Cartão de Crédito', 'Cartão de Débito', 'Boleto', 'Débito Automático', 'TED/DOC', 'Dinheiro'];
+
+let importPreviewRows = [];
+
+function normalizeImportKey(descricao) {
+  return String(descricao || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+}
+
+function buildHistoryIndex() {
+  const index = new Map();
+  state.gastos.forEach((g) => {
+    const key = normalizeImportKey(g.descricao);
+    if (key && !index.has(key)) index.set(key, { tipo: 'gasto', categoria: g.categoria, forma_pagamento: g.forma_pagamento });
+  });
+  state.receitas.forEach((r) => {
+    const key = normalizeImportKey(r.descricao);
+    if (key && !index.has(key)) index.set(key, { tipo: 'receita', categoria: r.categoria });
+  });
+  return index;
+}
+
+function buildExistingKeys() {
+  const keys = new Set();
+  state.gastos.forEach((g) => keys.add(`${g.data_gasto}|${Number(g.valor).toFixed(2)}|${normalizeImportKey(g.descricao)}`));
+  state.receitas.forEach((r) => keys.add(`${r.data_receita}|${Number(r.valor).toFixed(2)}|${normalizeImportKey(r.descricao)}`));
+  return keys;
+}
+
+function prepareImportPreview(parsed, sourceLabel) {
+  const history = buildHistoryIndex();
+  const existingKeys = buildExistingKeys();
+
+  importPreviewRows = parsed.transactions.map((tx, idx) => {
+    const cls = classifyTransaction(tx);
+    const learned = history.get(normalizeImportKey(tx.descricao));
+
+    let tipo = cls.tipo;
+    let categoria = cls.categoria;
+    let formaPagamento = cls.forma_pagamento;
+
+    if (learned) {
+      tipo = learned.tipo;
+      categoria = learned.categoria;
+      formaPagamento = tipo === 'receita' ? '' : learned.forma_pagamento || formaPagamento;
+    }
+
+    if (cls.ignore) {
+      categoria = 'Outros';
+      formaPagamento = '';
+    }
+
+    const dupKey = `${tx.data}|${Number(tx.valor).toFixed(2)}|${normalizeImportKey(tx.descricao)}`;
+    const duplicate = existingKeys.has(dupKey);
+
+    return {
+      idx,
+      data: tx.data,
+      descricao: tx.descricao,
+      valor: tx.valor,
+      tipo,
+      categoria,
+      forma_pagamento: formaPagamento,
+      checked: !duplicate && !cls.ignore,
+      duplicate,
+      ignore: Boolean(cls.ignore),
+      motivo: cls.motivo || '',
+      uncertain: Boolean(cls.uncertain)
+    };
+  });
+
+  const statusEl = document.getElementById('import-status');
+  const total = parsed.transactions.length;
+  if (!total) {
+    statusEl.textContent = parsed.warnings?.length
+      ? `${sourceLabel}: ${parsed.warnings.join(' ')}`
+      : `${sourceLabel}: nenhum lançamento reconhecido no arquivo.`;
+  } else {
+    const parts = [
+      `${total} lançamento(s) lidos`,
+      parsed.warnings?.length ? parsed.warnings.join(' ') : ''
+    ].filter(Boolean);
+    statusEl.textContent = `${sourceLabel}: ${parts.join(' — ')}`;
+  }
+
+  renderImportPreview();
+}
+
+function renderImportPreview() {
+  const summaryEl = document.getElementById('import-summary');
+  const previewEl = document.getElementById('import-preview');
+  const confirmBtn = document.getElementById('btn-import-confirm');
+  const clearBtn = document.getElementById('btn-import-clear');
+
+  const checkedRows = importPreviewRows.filter((r) => r.checked);
+  const totalGasto = checkedRows.filter((r) => r.tipo === 'gasto').reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const totalReceita = checkedRows.filter((r) => r.tipo === 'receita').reduce((acc, r) => acc + Number(r.valor || 0), 0);
+
+  confirmBtn.disabled = !checkedRows.length;
+  clearBtn.disabled = !importPreviewRows.length;
+
+  if (!importPreviewRows.length) {
+    summaryEl.textContent = 'Nenhum extrato interpretado ainda.';
+    previewEl.innerHTML =
+      '<p class="empty-state">A prévia dos lançamentos aparece aqui após enviar o extrato. Confira as categorias sugeridas, ajuste o que quiser e importe.</p>';
+    return;
+  }
+
+  summaryEl.textContent =
+    `${importPreviewRows.length} lançamento(s) na prévia • Selecionados: ${checkedRows.length} • ` +
+    `Gastos: ${formatCurrency(totalGasto)} • Ganhos: ${formatCurrency(totalReceita)}`;
+
+  previewEl.innerHTML = importPreviewRows
+    .map((row) => {
+      const catList = row.tipo === 'receita' ? IMPORT_RECEITA_CATEGORIAS : IMPORT_GASTO_CATEGORIAS;
+      const catOptions = catList
+        .map((c) => `<option value="${escapeHtml(c)}" ${c === row.categoria ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+        .join('');
+      const pgtoOptions = ['', ...IMPORT_PAGAMENTOS]
+        .map((p) => `<option value="${escapeHtml(p)}" ${p === row.forma_pagamento ? 'selected' : ''}>${p === '' ? 'Não informado' : escapeHtml(p)}</option>`)
+        .join('');
+
+      return `
+        <div class="import-row ${row.checked ? '' : 'unchecked'}" data-import-idx="${row.idx}">
+          <label class="import-check" title="${row.checked ? 'Desmarcar lançamento' : 'Marcar lançamento'}">
+            <input type="checkbox" data-import-field="checked" ${row.checked ? 'checked' : ''} />
+          </label>
+          <input class="import-field-date" type="date" data-import-field="data" value="${escapeHtml(row.data)}" title="Data do lançamento" />
+          <input class="import-field-desc" type="text" data-import-field="descricao" value="${escapeHtml(row.descricao)}" title="Descrição" />
+          <input class="import-field-valor" type="number" step="0.01" min="0.01" data-import-field="valor" value="${Number(row.valor).toFixed(2)}" title="Valor" />
+          <select class="import-field-tipo" data-import-field="tipo" title="Natureza do lançamento">
+            <option value="gasto" ${row.tipo === 'gasto' ? 'selected' : ''}>Gasto</option>
+            <option value="receita" ${row.tipo === 'receita' ? 'selected' : ''}>Ganho</option>
+          </select>
+          <select class="import-field-cat" data-import-field="categoria" title="Categoria">${catOptions}</select>
+          ${row.tipo === 'receita'
+            ? '<span class="import-field-pgto-empty" aria-hidden="true">—</span>'
+            : `<select class="import-field-pgto" data-import-field="forma_pagamento" title="Forma de pagamento">${pgtoOptions}</select>`}
+          <span class="import-row-badges">
+            ${row.duplicate ? '<span class="badge recurring">Duplicado (já existe)</span>' : ''}
+            ${row.ignore ? `<span class="badge">${escapeHtml(row.motivo || 'Sugestão: não importar')}</span>` : ''}
+            ${row.uncertain && !row.ignore ? '<span class="badge">Conferir tipo</span>' : ''}
+          </span>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function handleImportFile(file) {
+  if (!file) return;
+  const statusEl = document.getElementById('import-status');
+  document.getElementById('import-file-label').textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+  statusEl.textContent = `Lendo ${file.name}...`;
+
+  try {
+    const parsed = await parseStatementFile(file);
+    prepareImportPreview(parsed, file.name);
+  } catch (err) {
+    statusEl.textContent = `Não foi possível ler ${file.name}: ${err?.message || err}. Tente exportar em CSV/OFX ou colar o texto abaixo.`;
+  }
+}
+
+function setupImportExtrato() {
+  const fileInput = document.getElementById('import-file');
+  const dropzone = document.getElementById('import-dropzone');
+  const previewEl = document.getElementById('import-preview');
+
+  fileInput.addEventListener('change', () => handleImportFile(fileInput.files?.[0]));
+
+  ['dragenter', 'dragover'].forEach((evt) =>
+    dropzone.addEventListener(evt, (event) => {
+      event.preventDefault();
+      dropzone.classList.add('dragging');
+    })
+  );
+  ['dragleave', 'drop'].forEach((evt) =>
+    dropzone.addEventListener(evt, (event) => {
+      event.preventDefault();
+      dropzone.classList.remove('dragging');
+    })
+  );
+  dropzone.addEventListener('drop', (event) => {
+    const file = event.dataTransfer?.files?.[0];
+    handleImportFile(file);
+  });
+
+  document.getElementById('btn-import-parse-text').addEventListener('click', () => {
+    const text = document.getElementById('import-paste').value;
+    if (!text.trim()) {
+      document.getElementById('import-status').textContent = 'Cole ao menos uma linha do extrato antes de interpretar.';
+      return;
+    }
+    const parsed = parseStatementText(text);
+    prepareImportPreview(parsed, 'Texto colado');
+  });
+
+  previewEl.addEventListener('change', (event) => {
+    const fieldEl = event.target.closest('[data-import-field]');
+    if (!fieldEl) return;
+    const rowEl = fieldEl.closest('[data-import-idx]');
+    if (!rowEl) return;
+
+    const row = importPreviewRows.find((r) => r.idx === Number(rowEl.dataset.importIdx));
+    if (!row) return;
+
+    const field = fieldEl.dataset.importField;
+    if (field === 'checked') row.checked = fieldEl.checked;
+    else if (field === 'data') row.data = fieldEl.value;
+    else if (field === 'descricao') row.descricao = fieldEl.value.trim() || 'Lançamento importado';
+    else if (field === 'valor') row.valor = Number(fieldEl.value) || 0;
+    else if (field === 'tipo') {
+      row.tipo = fieldEl.value;
+      row.categoria = (row.tipo === 'receita' ? IMPORT_RECEITA_CATEGORIAS : IMPORT_GASTO_CATEGORIAS).includes(row.categoria)
+        ? row.categoria
+        : row.tipo === 'receita'
+          ? 'Outros'
+          : 'Outros';
+      if (row.tipo === 'receita') row.forma_pagamento = '';
+    } else if (field === 'categoria') row.categoria = fieldEl.value;
+    else if (field === 'forma_pagamento') row.forma_pagamento = fieldEl.value;
+
+    renderImportPreview();
+  });
+
+  document.getElementById('btn-import-clear').addEventListener('click', () => {
+    importPreviewRows = [];
+    document.getElementById('import-file-label').textContent = 'Nenhum arquivo selecionado.';
+    document.getElementById('import-status').textContent = '';
+    document.getElementById('import-paste').value = '';
+    fileInput.value = '';
+    renderImportPreview();
+  });
+
+  document.getElementById('btn-import-confirm').addEventListener('click', async () => {
+    if (!state.user) return;
+    const selected = importPreviewRows.filter((r) => r.checked);
+    if (!selected.length) return;
+
+    const confirmBtn = document.getElementById('btn-import-confirm');
+    confirmBtn.disabled = true;
+    hideBanner();
+
+    const gastoRows = selected
+      .filter((r) => r.tipo === 'gasto')
+      .map((r) => ({
+        user_id: state.user.id,
+        descricao: r.descricao,
+        categoria: r.categoria,
+        valor: Number(r.valor),
+        forma_pagamento: r.forma_pagamento || 'Não informado',
+        recorrente: false,
+        data_gasto: r.data
+      }));
+
+    const receitaRows = selected
+      .filter((r) => r.tipo === 'receita')
+      .map((r) => ({
+        user_id: state.user.id,
+        descricao: r.descricao,
+        categoria: r.categoria,
+        valor: Number(r.valor),
+        recorrente: false,
+        data_receita: r.data
+      }));
+
+    if (gastoRows.length) {
+      const { error } = await supabase.from('gastos').insert(gastoRows);
+      if (error) {
+        confirmBtn.disabled = false;
+        showBanner(`Erro ao importar gastos do extrato: ${error.message}`, 'error');
+        return;
+      }
+    }
+
+    if (receitaRows.length) {
+      const { error } = await supabase.from('receitas').insert(receitaRows);
+      if (error) {
+        confirmBtn.disabled = false;
+        showBanner(`Erro ao importar ganhos do extrato: ${error.message}`, 'error');
+        return;
+      }
+    }
+
+    importPreviewRows = [];
+    renderImportPreview();
+    document.getElementById('import-status').textContent = '';
+    showBanner(`Extrato importado: ${gastoRows.length} gasto(s) e ${receitaRows.length} ganho(s) registrados.`, 'success');
+    await loadAllData();
+  });
+}
+
 const BG_COLORS = [
   '#0284c7', '#2563eb', '#7c3aed', '#db2777', '#e11d48',
   '#ea580c', '#d97706', '#059669', '#0d9488', '#334155', '#111827', '#facc15'
@@ -1624,6 +1930,7 @@ function setupProfileCustomizer() {
 setupTabs();
 setupQuickExpenses();
 setupQuickContas();
+setupImportExtrato();
 setupActions();
 setupAuth();
 setupProfileCustomizer();
