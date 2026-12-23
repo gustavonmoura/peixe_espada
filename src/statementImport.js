@@ -1,24 +1,36 @@
 // Leitura e interpretação de extratos bancários em qualquer formato comum:
-// PDF, OFX, QIF, CSV, TXT, HTML e planilhas (XLS/XLSX).
-// O objetivo é transformar o arquivo em uma lista de transações normalizadas
-// (data ISO, descrição limpa, valor positivo e natureza gasto/receita).
+// PDF, OFX, QIF, CSV, TXT, HTML e planilhas (XLS/XLSX/ODS).
+// Converte o arquivo em transações normalizadas: data ISO, descrição (nome da
+// transferência), valor positivo e natureza gasto/receita, usando cabeçalhos
+// quando existem e heurísticas linha a linha quando não existem.
 
 const DATE_PATTERNS = [
-  // 12/09/2025 ou 12.09.2025 ou 12-09-2025 (ano com 2 ou 4 dígitos)
-  { re: /(^|\D)(\d{2})[./-](\d{2})[./-](\d{2}|\d{4})(?=\D|$)/, kind: 'dmy' },
+  // 12/09/2025, 12.09.2025, 12-09-2025, 5/9/25 (ano com 2 ou 4 dígitos)
+  { re: /(^|\D)(\d{1,2})[./-](\d{1,2})[./-](\d{2}|\d{4})(?=\D|$)/, kind: 'dmy' },
   // 2025-09-12
   { re: /(^|\D)(\d{4})-(\d{2})-(\d{2})(?=\D|$)/, kind: 'iso' },
   // 12 Set 2025 / 12 Sep 25
   {
-    re: /(^|\D)(\d{1,2})[ \/.-]?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*[ \/.-](\d{2}|\d{4})(?=\D|$)/i,
+    re: /(^|\D)(\d{1,2})[ ./-]?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*[ ./-](\d{2}|\d{4})(?=\D|$)/i,
     kind: 'dmp'
   }
 ];
 
+// Data só com dia/mês (sem ano): comum em PDFs e em alguns CSVs.
+const DATE_SHORT_RE = /(^|\D)(\d{1,2})\/(\d{1,2})(?=\D|$)/;
+
 const MESES_PT_CURTO = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
 
+// Tokens de dinheiro, incluindo sinal negativo no fim (padrão de mainframes
+// bancários: 1.234,56-) e valores entre parênteses.
 const MONEY_TOKEN_RE =
-  /R\$\s*[-(]?\s*\d[\d.,]*\)?|\(?-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?\)?|\(?-?\d+,\d{1,2}\)?|\(?-?\d+\.\d{2}\)?/g;
+  /R\$\s*[-(]?\s*\d[\d.,]*\)?|\(?-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?\)?|\(?-?\d+,\d{1,2}\)?|\(?-?\d+\.\d{1,2}\)?|\(?-?\d+,-?/g;
+
+function stripAccents(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 function normalizeText(value) {
   return String(value ?? '')
@@ -71,8 +83,7 @@ function sniffCsvDelimiter(text) {
   const sample = text.split(/\r?\n/).filter((l) => l.trim().length).slice(0, 40);
   if (!sample.length) return null;
 
-  // Se o texto tem valores no padrão brasileiro (1.250,00), a vírgula é decimal,
-  // nunca separador de colunas.
+  // Valores no padrão brasileiro (1.250,00): a vírgula é decimal, nunca coluna.
   const brMoneyCount = (text.match(/\d,\d{1,2}/g) || []).length;
 
   let best = null;
@@ -81,7 +92,6 @@ function sniffCsvDelimiter(text) {
     if (d === ',' && brMoneyCount > 0) continue;
     const counts = sample.map((line) => line.split(d).length - 1);
     const linesWithColumns = counts.filter((c) => c >= 1).length;
-    // Só é CSV de verdade se a maioria das linhas tiver múltiplas colunas.
     if (linesWithColumns < Math.max(2, Math.ceil(sample.length * 0.5))) continue;
     const score = counts.reduce((acc, c) => acc + c, 0);
     if (score > bestScore) {
@@ -120,14 +130,13 @@ function parseMoneyToken(token) {
   const hasMinus = raw.includes('-');
   raw = raw.replace(/[-()]/g, '');
   raw = raw.replace(/[^\d.,]/g, '');
-
   if (!raw) return null;
+
+  const bare = !/[.,]/.test(raw);
 
   const lastComma = raw.lastIndexOf(',');
   const lastDot = raw.lastIndexOf('.');
-
   if (lastComma > -1 && lastDot > -1) {
-    // O separador que aparece por último é o decimal (padrão br e us).
     if (lastComma > lastDot) raw = raw.replace(/\./g, '').replace(',', '.');
     else raw = raw.replace(/,/g, '');
   } else if (lastComma > -1) {
@@ -142,15 +151,38 @@ function parseMoneyToken(token) {
 
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return null;
-  return { value: Math.round(value * 100) / 100, negative: parenthesized || hasMinus };
+  return { value: Math.round(value * 100) / 100, negative: parenthesized || hasMinus, bare };
 }
 
 function collectMoneyTokens(source) {
-  const matches = String(source).match(MONEY_TOKEN_RE) || [];
-  const tokens = matches
-    .map((m) => parseMoneyToken(m))
-    .filter(Boolean);
-  return tokens;
+  const matches = String(source ?? '').match(MONEY_TOKEN_RE) || [];
+  return matches.map((m) => parseMoneyToken(m)).filter(Boolean);
+}
+
+// Escolhe o valor da movimentação entre os candidatos: prefere tokens com
+// decimais; um inteiro puro só vale quando a célula inteira é só o número.
+function chooseMoneyToken(source) {
+  const text = normalizeText(source);
+  if (!text || !/\d/.test(text)) return null;
+  const tokens = collectMoneyTokens(text);
+  if (!tokens.length) return null;
+  const withDecimals = tokens.filter((t) => !t.bare);
+  if (withDecimals.length) return withDecimals[withDecimals.length - 1];
+  const pureNumber = /^-?\(?\d[\d.,]*\)?$/.test(text);
+  return pureNumber ? tokens[tokens.length - 1] : null;
+}
+
+function expandYear(yearRaw) {
+  let year = Number(yearRaw);
+  if (String(yearRaw).length === 2) year = year <= 49 ? 2000 + year : 1900 + year;
+  return String(year);
+}
+
+function buildIso(year, month, day) {
+  const m = String(month).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  if (Number(m) < 1 || Number(m) > 12 || Number(d) < 1 || Number(d) > 31) return null;
+  return `${year}-${m}-${d}`;
 }
 
 function parseDateToken(token) {
@@ -158,60 +190,46 @@ function parseDateToken(token) {
   for (const { re, kind } of DATE_PATTERNS) {
     const m = raw.match(re);
     if (!m) continue;
-    if (kind === 'iso') {
-      return `${m[2]}-${m[3]}-${m[4]}`;
-    }
-    if (kind === 'dmp') {
-      const day = String(m[2]).padStart(2, '0');
-      const month = String(MESES_PT_CURTO[m[3].toLowerCase()] || 1).padStart(2, '0');
-      const year = expandYear(m[4]);
-      return `${year}-${month}-${day}`;
-    }
-    const day = String(m[2]).padStart(2, '0');
-    const month = String(m[3]).padStart(2, '0');
-    const year = expandYear(m[4]);
-    return `${year}-${month}-${day}`;
+    if (kind === 'iso') return buildIso(m[2], m[3], m[4]);
+    if (kind === 'dmp') return buildIso(expandYear(m[4]), MESES_PT_CURTO[m[3].toLowerCase()] || 1, m[2]);
+    return buildIso(expandYear(m[4]), m[3], m[2]);
   }
+  const short = raw.match(DATE_SHORT_RE);
+  if (short) return buildIso('0000', short[3], short[2]);
   return null;
-}
-
-function expandYear(yearRaw) {
-  let year = Number(yearRaw);
-  if (yearRaw.length === 2) year = year <= 49 ? 2000 + year : 1900 + year;
-  return String(year);
 }
 
 function findDateInText(text) {
-  const direct = parseDateToken(text);
-  if (direct) return direct;
-  for (const { re, kind } of DATE_PATTERNS) {
-    const m = text.match(re);
-    if (!m) continue;
-    if (kind === 'iso') return `${m[2]}-${m[3]}-${m[4]}`;
-    if (kind === 'dmp') {
-      return `${expandYear(m[4])}-${String(MESES_PT_CURTO[m[3].toLowerCase()] || 1).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`;
-    }
-    return `${expandYear(m[4])}-${String(m[3]).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`;
-  }
-  return null;
+  return parseDateToken(text);
 }
 
 function cellToDate(cell) {
   if (cell instanceof Date && !Number.isNaN(cell.getTime())) {
-    return `${cell.getFullYear()}-${String(cell.getMonth() + 1).padStart(2, '0')}-${String(cell.getDate()).padStart(2, '0')}`;
+    return buildIso(cell.getFullYear(), cell.getMonth() + 1, cell.getDate());
   }
-  return findDateInText(String(cell));
+  return findDateInText(String(cell ?? ''));
+}
+
+// Extratos sem ano nas linhas: preenche com o ano dominante do arquivo.
+function fillMissingYears(txs) {
+  const years = txs
+    .map((t) => t.data?.slice(0, 4))
+    .filter((y) => y && y !== '0000');
+  const dominant = years.length ? years.sort((a, b) => years.filter((v) => v === b).length - years.filter((v) => v === a).length)[0] : String(new Date().getFullYear());
+  txs.forEach((t) => {
+    if (t.data?.startsWith('0000')) t.data = dominant + t.data.slice(4);
+  });
 }
 
 function cleanDescription(text) {
   return normalizeText(text)
-    .replace(/\d{2}[./-]\d{2}[./-]\d{2,4}/g, ' ')
+    .replace(/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/g, ' ')
     .replace(/\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/\d{1,2}\/\d{1,2}(?=\D|$)/g, ' ')
     .replace(/R\$\s?[-(]?\d[\d.,]*/g, ' ')
-    // Remove também valores sem o R$ (1.250,00 / 423,67 / 423.67).
     .replace(/-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?/g, ' ')
     .replace(/-?\d+,\d{1,2}/g, ' ')
-    .replace(/-?\d+\.\d{2}/g, ' ')
+    .replace(/-?\d+\.\d{1,2}/g, ' ')
     .replace(/\b\d{6,}\b/g, ' ')
     .replace(/\b\d{1,5}\b/g, ' ')
     .replace(/\s+[DC]\s*$/i, ' ')
@@ -223,38 +241,38 @@ function cleanDescription(text) {
 }
 
 const RECEITA_KEYWORDS =
-  /(pix recebid|recebiment|recebid[oa] via pix|sal[áa]rio|salario|vencimento recebid|dep[óo]sito|rendimento|dividend|juros credit|estorno|reembolso|resgate recebid|ted recebid|doc recebid|transfer[eê]ncia recebid|cr[ée]dito recebid|entrada|boleto recebid|pagament[oa] recebid|cashback|m[eé]dia venda|venda recebid)/i;
+  /(pix recebid|recebid[oa]|recebiment|sal[áa]rio|salario|venciment|dep[óo]sito|rendimento|dividend|juros|estorno|reembolso|resgate recebid|ted recebid|doc recebid|transfer[eê]ncia recebid|cr[ée]dito (em conta|recebid)|entrada|boleto recebid|pagament[oa] recebid|cashback|devolu[çc][ãa]o|comiss[ãa]o|adiantament|remunera[çc][ãa]o|mesada|venda\b)/i;
 
 const GASTO_KEYWORDS =
-  /(pix enviad|enviad[oa] via pix|pagament[oa] (realizad|efetuad)|compra|d[ée]bito|sa[íi]da|transfer[eê]ncia enviad|ted enviad|doc enviad|pagamento de fatura|tarifa|mensalidade|assinatura|presta[çc][ãa]o)/i;
+  /(pix enviad|enviad[oa]|pagament[oa] (realizad|efetuad|de)|compra|d[ée]bito|debito|sa[íi]da|transfer[eê]ncia enviad|ted enviad|doc enviad|fatura|tarifa|mensalidade|assinatura|saque|presta[çc][ãa]o|parcela|compra em loja|loja\b)/i;
 
 const IGNORE_KEYWORDS =
-  /(aporte|aplica[çc][ãa]o|resgate autom[áa]tico|tesouro direto|cdb |lci |lca |fundos? de invest|cofrinho|guardadinho|transfer[eê]ncia entre contas|transfer[eê]ncia para conta poupan[çc]a|poupan[çc]a|rendimento creditado automaticamente)/i;
+  /(aporte|aplica[çc][ãa]o (financeira|em invest|cdb|tesouro)|resgate autom[áa]tico|tesouro direto|cdb\b|lci\b|lca\b|fundo de invest|fundos de invest|cofrinho|guardadinho|transfer[eê]ncia entre contas pr[óo]prias|transfer[eê]ncia entre contas|para conta poupan[çc]a|da conta poupan[çc]a|rendimento creditado automaticamente)/i;
 
 const CATEGORY_RULES = [
-  [/uber\s*eats|ifood|rappi|99food|mcdonald|burger|subway|pizza|sushi|restaurante|lanchonete|padaria|caf[eé]teria|cafeteria/i, 'Alimentação'],
-  [/assa[ií]|atacad|carrefour|extra hiper|p[ãa]o de a[çc][úu]car|hortifruti|supermercado|mercadinho|mercado|sacol[ãa]o|hipermercado|distribuidora de alimentos/i, 'Alimentação'],
+  [/uber\s*eats|ifood|rappi|99food|mcdonald|burger|subway|pizza|sushi|restaurante|lanchonete|padaria|cafeteria|caf[eé]\b|a[çc]a[íi]\b/i, 'Alimentação'],
+  [/assa[ií]|atacad|carrefour|extra hiper|p[ãa]o de a[çc][úu]car|hortifruti|supermercado|mercadinho|mercado\b|sacol[ãa]o|hipermercado|distribuidora|horta\b|peixaria|acougue|a[çc]ougue/i, 'Alimentação'],
   [/aluguel|condom[íi]nio|condominio|imobili[áa]ria|iptu|taxa de ocupa[çc][ãa]o/i, 'Moradia'],
-  [/energia|el[ée]trica|eletrica|cemig|copel|enel|eletropaulo|light\s|ambergs|sabesp|sanepar|embasa|copasa|[áa]gua e esgoto|saneamento|internet|banda larga|virtua|claro\s|vivo\s|tim\s|oi\s|telef[ôo]nico|telefonico|g[áa]s natural|comg[áa]s|lixeira|coleta de lixo/i, 'Contas Fixas'],
-  [/uber\b|99pop|99app|99\.com|corrida de app|t[áa]xi|taxi/i, 'UBER/99'],
-  [/posto|combust[íi]vel|combustivel|gasolina|etanol|diesel|shell|petrobras|ipiranga|ale\s|rede graal|graaal|autobahn|estacionamento|ped[áa]gio|pedagio|sem parar|semparar|conectcar|onibus|[ôo]nibus|metr[ôo]|trem |vt\s|vale transporte/i, 'Transporte'],
-  [/farm[áa]cia|drogaria|raia|drogasil|pague menos|s[ãa]o jo[ãa]o|sao joao|popular|unimed|amil|bradesco sa[úu]de|porto seguro sa[úu]de|plano de sa[úu]de|plano de saude|dentista|odonto|hospital|cl[íi]nica|clinica|m[ée]dico|medico|exame|laborat[óo]rio|laboratorio|oftalmo/i, 'Saúde'],
-  [/escola|faculdade|universidade|unip|est[áa]cio|anhanguera|unopar|kroton|coc|curso|udemy|alura|origamid|coursera|livraria|livro|materia(l|is) escolar|mensalidade escolar/i, 'Educação'],
-  [/d[íi]zimo|dizimo|oferta|igreja|batista|assembleia|presbiterian|cat[óo]lic|apost[óo]lic|templo/i, 'Dízimo'],
-  [/netflix|spotify|disney|hbo|max\b|prime video|amazon prime|youtube premium|globoplay|deezer|apple\.tv|paramount|star\+|crunchyroll|steam |playstation|xbox|cinema|teatro|show\b|ingresso|games|game pass/i, 'Lazer'],
-  [/amazon\.|mercadolivre|mercado livre|americanas|submarino|casas bahia|magalu|magazine luiza|shopee|aliexpress|shein|temu\b|renner|riachuelo|c&a|zara|arezzo|netshoes|kabum|netshopp|fast shop|elo7|petshop|casas? e constru[çc][ãa]o|leroy|castorama|madeira madeira|madeiramadeira/i, 'Compras'],
-  [/pagamento de fatura|fatura do cart[ãa]o|fatura cart[ãa]o|pagamento fatura|fechamento fatura|nubank fatura|fatura nubank|itau fatura|fatura itau|cart[ãa]o de cr[ée]dito pagamento/i, 'Cartão de Crédito'],
-  [/streaming|assinatura mensal/i, 'Lazer'],
-  [/academia|smart fit|clube|s[óo]cio|parque aqu[áa]tico|clube de campo/i, 'Lazer']
+  [/energia|el[ée]trica|eletrica|cemig|copel|enel|eletropaulo|light\b|ambev|sabesp|sanepar|embasa|copasa|[áa]gua e esgoto|saneamento|internet|banda larga|virtua|claro\b|vivo\b|tim\b|oi\b|telefon|g[áa]s natural|comg[áa]s|coleta de lixo/i, 'Contas Fixas'],
+  [/uber\b|99pop|99app|99\.com|corrida|t[áa]xi\b|taxi\b/i, 'UBER/99'],
+  [/posto|combust[íi]vel|combustivel|gasolina|etanol|diesel|shell|petrobras|ipiranga|graal|autobahn|estacionamento|ped[áa]gio|pedagio|sem parar|semparar|conectcar|onibus|[ôo]nibus|metr[ôo]|trem\b|vale transporte|vt\b/i, 'Transporte'],
+  [/farm[áa]cia|drogaria|raia|drogasil|pague menos|s[ãa]o jo[ãa]o|sao joao|popular\b|unimed|amil|bradesco sa[úu]de|porto seguro|plano de sa[úu]de|dentista|odonto|hospital|cl[íi]nica|clinica|m[ée]dico|medico|exame|laborat[óo]rio|laboratorio|oftalmo|psic[óo]log/i, 'Saúde'],
+  [/escola|faculdade|universidade|unip|est[áa]cio|anhanguera|unopar|kroton|curso|udemy|alura|origamid|coursera|livraria|livro|escolar|mensalidade escolar/i, 'Educação'],
+  [/d[íi]zimo|dizimo|oferta\b|igreja|batista|assembleia|presbiterian|apost[óo]lic|templo/i, 'Dízimo'],
+  [/netflix|spotify|disney|hbo|max\b|prime video|amazon prime|youtube|globoplay|deezer|apple\.tv|paramount|star\+|crunchyroll|steam\b|playstation|xbox|cinema|teatro|show\b|ingresso|game\b|games\b|gamepass/i, 'Lazer'],
+  [/amazon\.|mercadolivre|mercado livre|americanas|submarino|casas bahia|magalu|magazine|shopee|aliexpress|shein|temu\b|renner|riachuelo|c&a|zara|arezzo|netshoes|kabum|fast shop|elo7|petshop|constru[çc][ãa]o|leroy|madeira ?madeira/i, 'Compras'],
+  [/fatura|fechamento/i, 'Cartão de Crédito'],
+  [/academia|smart fit|clube|s[óo]cio|parque aqu[áa]tico/i, 'Lazer'],
+  [/pessoas|ajuda|mesada|presente|m[ãa]e\b|pai\b|irm[ãa]|fam[íi]lia/i, 'Pessoas']
 ];
 
 const RECEITA_CATEGORY_RULES = [
-  [/sal[áa]rio|salario|folha de pagamento|vencimento/i, 'Salário'],
+  [/sal[áa]rio|salario|folha de pagamento|vencimento|remunera|adiantament/i, 'Salário'],
   [/freela|renda extra|comiss[ãa]o|projeto/i, 'Renda Extra'],
   [/rendimento|dividend|juros|cdb|tesouro|fii|etf|poupan[çc]a/i, 'Rendimentos'],
   [/estorno|reembolso|cashback|devolu[çc][ãa]o/i, 'Reembolso'],
   [/ajuda|mesada|presente|pessoa/i, 'PESSOAS'],
-  [/pix|ted|doc|transfer[eê]ncia|recebiment|recebid/i, 'Renda Extra']
+  [/pix|ted|doc|transfer[eê]ncia|recebiment|recebid|venda|dep[óo]sito/i, 'Renda Extra']
 ];
 
 const PAGAMENTO_RULES = [
@@ -264,7 +282,7 @@ const PAGAMENTO_RULES = [
   [/cart[ãa]o de d[ée]bito|compra no d[ée]bito|compra debito/i, 'Cartão de Débito'],
   [/fatura|fechamento/i, 'Cartão de Crédito'],
   [/boleto|pagamento de t[íi]tulo|t[íi]tulo|linha digit|c[óo]digo de barras/i, 'Boleto'],
-  [/\bted\b|\bdoc\b|transfer[eê]ncia (enviad|realizada)/i, 'TED/DOC'],
+  [/\bted\b|\bdoc\b|transfer[eê]ncia/i, 'TED/DOC'],
   [/saque|dinheiro|esp[ée]cie/i, 'Dinheiro'],
   [/cart[ãa]o/i, 'Cartão de Crédito']
 ];
@@ -281,11 +299,11 @@ function detectCategoria(descricao, tipo) {
   for (const [re, categoria] of rules) {
     if (re.test(descricao)) return categoria;
   }
-  return tipo === 'receita' ? 'Outros' : 'Outros';
+  return 'Outros';
 }
 
-// Classificação final: define tipo, categoria e sugestões de desconto/ignorar.
-export function classifyTransaction({ data, descricao, valor, natureza }) {
+// Classificação final: tipo, categoria, forma de pagamento e sugestões.
+export function classifyTransaction({ descricao, natureza }) {
   const desc = descricao || '';
 
   if (IGNORE_KEYWORDS.test(desc)) {
@@ -300,15 +318,14 @@ export function classifyTransaction({ data, descricao, valor, natureza }) {
   }
 
   let tipo = natureza === 'credito' ? 'receita' : natureza === 'debito' ? 'gasto' : null;
-
   if (!tipo) {
     if (RECEITA_KEYWORDS.test(desc)) tipo = 'receita';
     else if (GASTO_KEYWORDS.test(desc)) tipo = 'gasto';
-    else tipo = valor < 0 ? 'receita' : 'gasto';
+    else tipo = 'gasto';
   }
 
-  // Sem indício claro nem de entrada nem de saída, pedimos conferência na tela.
-  const uncertain = natureza === null && !RECEITA_KEYWORDS.test(desc) && !GASTO_KEYWORDS.test(desc);
+  const uncertain =
+    natureza === null && !RECEITA_KEYWORDS.test(desc) && !GASTO_KEYWORDS.test(desc);
 
   return {
     tipo,
@@ -318,15 +335,122 @@ export function classifyTransaction({ data, descricao, valor, natureza }) {
   };
 }
 
+// Linhas de saldo/limite/resumo não são movimentações.
 function looksLikeSkipRow(text) {
-  return /(saldo anterior|saldo do dia|saldo final|saldo em|dispon[íi]vel|limite|total do per[íi]odo|posi[çc][ãa]o do dia|extrato de|resumo das movimenta)/i.test(text);
+  const t = stripAccents(text).toLowerCase();
+  return (
+    /\bsaldo\b/.test(t) ||
+    /^total/.test(normalizeText(text)) ||
+    /posicao do dia/.test(t) ||
+    /extrato de/.test(t) ||
+    /resumo das movimenta/.test(t) ||
+    /periodo de/.test(t) ||
+    /^\s*cnpj/i.test(t) ||
+    /^\s*ag[ée]ncia/i.test(t)
+  );
 }
 
-function rowToTransaction(cells) {
+// ---- Cabeçalhos (CSV/Excel/HTML) ----
+
+function detectHeader(rows) {
+  for (let i = 0; i < Math.min(rows.length, 8); i++) {
+    const norm = (rows[i] || []).map((c) => stripAccents(normalizeText(c)).toLowerCase());
+    if (norm.filter(Boolean).length < 2) continue;
+
+    const find = (re) => norm.findIndex((n) => n && re.test(n));
+    const map = {
+      dateIdx: find(/^(data|dt\b|data\b)/),
+      descIdx: find(/^(descricao|historico|lancamento|memo|estabelecimento|titulo|detalhe|movimenta|operacao|conceito)/),
+      entradaIdx: find(/(entrada|credito|receita|deposito)/),
+      saidaIdx: find(/(saida|debito|despesa|pagamento(?!.*forma))/),
+      valorIdx: find(/^valor/),
+      tipoIdx: find(/^(tipo|natureza|d\/c|dc\b)/)
+    };
+
+    const hasValueColumn = map.entradaIdx > -1 || map.saidaIdx > -1 || map.valorIdx > -1;
+    if (map.dateIdx > -1 && hasValueColumn) {
+      return { index: i, map };
+    }
+  }
+  return null;
+}
+
+function tokenFromCell(cell) {
+  if (cell == null || cell instanceof Date) return null;
+  const text = normalizeText(cell);
+  return chooseMoneyToken(text);
+}
+
+function rowToTransactionMapped(cells, map) {
+  const get = (idx) => (idx == null || idx < 0 || idx >= cells.length ? '' : cells[idx]);
   const texts = cells.map((c) => (c instanceof Date ? cellToDate(c) : normalizeText(c)));
   const joined = texts.join(' | ');
-  if (!joined) return null;
-  if (looksLikeSkipRow(joined)) return null;
+  if (!joined || looksLikeSkipRow(joined)) return null;
+
+  const date = cellToDate(get(map.dateIdx)) || findDateInText(joined);
+  if (!date) return null;
+
+  let valor = null;
+  let natureza = null;
+
+  const entTok = tokenFromCell(get(map.entradaIdx));
+  const saiTok = tokenFromCell(get(map.saidaIdx));
+  if (entTok) {
+    valor = entTok.value;
+    natureza = 'credito';
+  } else if (saiTok) {
+    valor = saiTok.value;
+    natureza = 'debito';
+  }
+
+  if (valor == null && map.valorIdx > -1) {
+    const tok = tokenFromCell(get(map.valorIdx));
+    if (tok) {
+      valor = tok.value;
+      natureza = tok.negative ? 'debito' : null;
+    }
+  }
+
+  if (valor == null) {
+    const tok = chooseMoneyToken(joined);
+    if (tok) {
+      valor = tok.value;
+      natureza = tok.negative ? 'debito' : null;
+    }
+  }
+  if (valor == null) return null;
+
+  const tipoCell = stripAccents(normalizeText(get(map.tipoIdx))).toLowerCase();
+  if (tipoCell) {
+    if (/^(d|deb|debito)/.test(tipoCell)) natureza = 'debito';
+    else if (/^(c|cre|credito|cr)/.test(tipoCell)) natureza = 'credito';
+  }
+
+  const excluded = new Set(
+    [map.dateIdx, map.entradaIdx, map.saidaIdx, map.valorIdx, map.tipoIdx].filter((i) => i > -1)
+  );
+  let descSource;
+  if (map.descIdx > -1) {
+    // Descrição pode estar quebrada em várias colunas a partir da de histórico.
+    const parts = [];
+    cells.forEach((c, idx) => {
+      if (idx === map.descIdx) parts.push(normalizeText(c instanceof Date ? '' : c));
+      else if (idx > map.descIdx && !excluded.has(idx)) parts.push(normalizeText(c instanceof Date ? '' : c));
+    });
+    descSource = parts.filter(Boolean).join(' ');
+  } else {
+    descSource = texts.filter((_, idx) => !excluded.has(idx)).join(' ');
+  }
+
+  const descricao =
+    cleanDescription(descSource) || cleanDescription(joined) || 'Lançamento importado';
+  return { data: date, descricao, valor, natureza };
+}
+
+function rowToTransactionGeneric(cells) {
+  const texts = cells.map((c) => (c instanceof Date ? cellToDate(c) : normalizeText(c)));
+  const joined = texts.join(' | ');
+  if (!joined || looksLikeSkipRow(joined)) return null;
 
   const dateCellIndex = texts.findIndex((t) => t && /^\d{4}-\d{2}-\d{2}$/.test(t));
   const date = dateCellIndex > -1 ? texts[dateCellIndex] : findDateInText(joined);
@@ -335,76 +459,105 @@ function rowToTransaction(cells) {
   let moneyText = '';
   for (let i = texts.length - 1; i >= 0; i--) {
     if (i === dateCellIndex) continue;
-    const tokens = collectMoneyTokens(texts[i]);
-    if (tokens.length) {
+    if (chooseMoneyToken(texts[i])) {
       moneyText = texts[i];
       break;
     }
   }
   if (!moneyText) return null;
 
-  const token = collectMoneyTokens(moneyText)[0];
+  const token = chooseMoneyToken(moneyText);
   if (!token) return null;
 
-  let natureza = null;
-  if (token.negative) natureza = 'debito';
+  let natureza = token.negative ? 'debito' : null;
   const tipoCell = texts.find((t) => /^(d|c|dr|cr|debito|d[ée]bito|credito|cr[ée]dito)$/i.test(t));
-  if (tipoCell) {
-    natureza = tipoCell.trim().toLowerCase().startsWith('d') ? 'debito' : 'credito';
-  }
+  if (tipoCell) natureza = tipoCell.trim().toLowerCase().startsWith('d') ? 'debito' : 'credito';
 
-  const descParts = texts.filter((t, idx) => idx !== dateCellIndex && t !== moneyText && !/^(d|c|dr|cr)$/i.test(t));
+  const descParts = texts.filter(
+    (t, idx) => idx !== dateCellIndex && t !== moneyText && !/^(d|c|dr|cr)$/i.test(t)
+  );
   let descricao = cleanDescription(descParts.join(' '));
-  if (!descricao || descricao.length < 3) descricao = cleanDescription(joined.replace(moneyText, ' ')) || 'Lançamento importado';
-
-  return { data: date, descricao, valor: token.value, natureza };
-}
-
-function lineToTransaction(line) {
-  const text = normalizeText(line);
-  if (!text || looksLikeSkipRow(text)) return null;
-
-  const date = findDateInText(text);
-  if (!date) return null;
-
-  const moneyMatches = text.match(MONEY_TOKEN_RE) || [];
-  if (!moneyMatches.length) return null;
-
-  // Usa o último valor da linha: extratos colocam o valor da movimentação ao final.
-  const token = parseMoneyToken(moneyMatches[moneyMatches.length - 1]);
-  if (!token) return null;
-
-  let natureza = null;
-  if (token.negative) natureza = 'debito';
-  const trailingDC = text.match(/\b([DC])\s*$/);
-  if (trailingDC) natureza = trailingDC[1] === 'C' ? 'credito' : 'debito';
-  if (/\bentrada\b|\bcr[ée]dito\b/i.test(text)) natureza = 'credito';
-  if (/\bsa[íi]da\b|\bd[ée]bito\b/i.test(text)) natureza = 'debito';
-
-  let descricao = cleanDescription(text);
-  if (!descricao || descricao.length < 3) descricao = 'Lançamento importado';
+  if (!descricao || descricao.length < 3) {
+    descricao = cleanDescription(joined.replace(moneyText, ' ')) || 'Lançamento importado';
+  }
 
   return { data: date, descricao, valor: token.value, natureza };
 }
 
 function extractFromRows(rows) {
+  const header = detectHeader(rows);
   const out = [];
-  for (const cells of rows) {
-    if (!Array.isArray(cells) || !cells.length) continue;
-    const tx = rowToTransaction(cells);
+  rows.forEach((cells, i) => {
+    if (!Array.isArray(cells) || !cells.length) return;
+    if (header && i <= header.index) return;
+    const tx = header ? rowToTransactionMapped(cells, header.map) : rowToTransactionGeneric(cells);
     if (tx) out.push(tx);
-  }
+  });
+  fillMissingYears(out);
   return out;
 }
 
+// ---- Linhas de texto / PDF ----
+// Cobre extratos em que a data vem numa linha e o valor em outra, além de
+// descrições que continuam na linha seguinte (comum em PDF de banco).
 function extractFromLines(lines) {
   const out = [];
-  for (const line of lines) {
-    const tx = lineToTransaction(line);
-    if (tx) out.push(tx);
+  let pendingDate = null;
+  let pendingDesc = '';
+  let lastDate = null;
+
+  const pushTx = (date, descricao, token, extraText) => {
+    const desc = cleanDescription(`${pendingDesc} ${descricao}`.trim()) || cleanDescription(extraText) || 'Lançamento importado';
+    out.push({ data: date || pendingDate || lastDate, descricao: desc, valor: token.value, natureza: token.negative ? 'debito' : null });
+    pendingDate = null;
+    pendingDesc = '';
+  };
+
+  for (const rawLine of lines) {
+    const text = normalizeText(rawLine);
+    if (!text) continue;
+    if (looksLikeSkipRow(text)) {
+      pendingDesc = '';
+      pendingDate = null;
+      continue;
+    }
+
+    const date = findDateInText(text);
+    const token = chooseMoneyToken(text);
+
+    if (date && token) {
+      lastDate = date;
+      pushTx(date, cleanDescription(text), token, text);
+      continue;
+    }
+
+    if (date && !token) {
+      lastDate = date;
+      pendingDate = date;
+      pendingDesc = cleanDescription(`${pendingDesc} ${cleanDescription(text)}`.trim()).slice(0, 140);
+      continue;
+    }
+
+    if (!date && token && (pendingDate || lastDate)) {
+      pushTx(pendingDate || lastDate, cleanDescription(text), token, text);
+      continue;
+    }
+
+    // Continuação da descrição do lançamento anterior.
+    if (!date && !token && out.length) {
+      const continuation = cleanDescription(text);
+      if (continuation.length >= 3 && text.length <= 90) {
+        const last = out[out.length - 1];
+        last.descricao = cleanDescription(`${last.descricao} ${continuation}`).slice(0, 140);
+      }
+    }
   }
+
+  fillMissingYears(out);
   return out;
 }
+
+// ---- OFX / QIF ----
 
 function ofxToTransactions(text) {
   const txs = [];
@@ -428,7 +581,7 @@ function ofxToTransactions(text) {
     const descricao = cleanDescription([name, memo].filter(Boolean).join(' ')) || 'Lançamento importado';
 
     txs.push({
-      data: `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`,
+      data: buildIso(dateMatch[1], dateMatch[2], dateMatch[3]),
       descricao,
       valor: token.value,
       natureza
@@ -474,6 +627,8 @@ function qifToTransactions(text) {
   finish();
   return txs;
 }
+
+// ---- PDF / Planilhas ----
 
 async function pdfToLines(buffer) {
   const [pdfjsLib, workerModule] = await Promise.all([
@@ -521,14 +676,9 @@ async function spreadsheetToRows(buffer) {
   const rows = [];
   for (const sheetName of wb.SheetNames) {
     const sheet = wb.Sheets[sheetName];
-    const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' });
-    rows.push(...matrix);
+    rows.push(...XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' }));
   }
   return rows;
-}
-
-function looksLikeQif(text) {
-  return /^\^\s*$/m.test(text) && /^D\d{1,2}[./-]/m.test(text);
 }
 
 function dedupeTransactions(txs) {
@@ -543,6 +693,10 @@ function dedupeTransactions(txs) {
   return out;
 }
 
+function looksLikeQif(text) {
+  return /^\^\s*$/m.test(text) && /^D\d{1,2}[./-]/m.test(text);
+}
+
 // Ponto de entrada: converte um File (qualquer formato suportado) em transações.
 export async function parseStatementFile(file) {
   const warnings = [];
@@ -555,8 +709,10 @@ export async function parseStatementFile(file) {
   if (ext === 'pdf' || file.type === 'application/pdf') {
     const lines = await pdfToLines(buffer);
     transactions = extractFromLines(lines);
-    if (!transactions.length) warnings.push('Nenhuma transação reconhecida no PDF. Tente exportar o extrato em CSV/OFX ou cole o texto na área abaixo.');
-  } else if (ext === 'xlsx' || ext === 'xls' || ext === 'xlsm' || ext === 'ods') {
+    if (!transactions.length) {
+      warnings.push('Nenhuma transação reconhecida no PDF. Tente exportar o extrato em CSV/OFX ou cole o texto na área abaixo.');
+    }
+  } else if (['xlsx', 'xls', 'xlsm', 'ods'].includes(ext)) {
     const rows = await spreadsheetToRows(buffer);
     transactions = extractFromRows(rows);
     if (!transactions.length) transactions = extractFromLines(rows.map((r) => r.join(' ')));

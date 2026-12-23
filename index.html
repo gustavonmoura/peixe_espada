@@ -368,8 +368,30 @@
                       <button id="btn-import-confirm" class="btn-primary" type="button" disabled>Importar Selecionados</button>
                     </div>
                   </div>
-                  <div id="import-preview" class="records-list">
-                    <p class="empty-state">A prévia dos lançamentos aparece aqui após enviar o extrato. Confira as categorias sugeridas, ajuste o que quiser e importe.</p>
+                  <div id="import-preview" class="import-preview-wrap">
+                    <p id="import-empty" class="empty-state">A prévia aparece aqui após enviar o extrato, separada em Gastos e Ganhos, dia a dia. Confira, ajuste o que quiser e importe.</p>
+                    <div id="import-columns" class="import-columns">
+                      <section class="import-col" aria-label="Gastos do extrato">
+                        <header class="import-col-header">
+                          <h3>Saídas / Gastos <small id="import-count-gastos">0</small></h3>
+                          <div class="col-actions">
+                            <strong id="import-total-gastos" class="negative">R$ 0,00</strong>
+                            <button id="btn-import-toggle-gastos" class="chip-btn" type="button" disabled>Marcar todos</button>
+                          </div>
+                        </header>
+                        <div id="import-list-gastos" class="import-col-list"></div>
+                      </section>
+                      <section class="import-col" aria-label="Ganhos do extrato">
+                        <header class="import-col-header">
+                          <h3>Entradas / Ganhos <small id="import-count-ganhos">0</small></h3>
+                          <div class="col-actions">
+                            <strong id="import-total-ganhos" class="positive">R$ 0,00</strong>
+                            <button id="btn-import-toggle-ganhos" class="chip-btn" type="button" disabled>Marcar todos</button>
+                          </div>
+                        </header>
+                        <div id="import-list-ganhos" class="import-col-list"></div>
+                      </section>
+                    </div>
                   </div>
                 </div>
               </div>

@@ -1533,30 +1533,44 @@ function prepareImportPreview(parsed, sourceLabel) {
 
 function renderImportPreview() {
   const summaryEl = document.getElementById('import-summary');
-  const previewEl = document.getElementById('import-preview');
+  const emptyEl = document.getElementById('import-empty');
+  const columnsEl = document.getElementById('import-columns');
   const confirmBtn = document.getElementById('btn-import-confirm');
   const clearBtn = document.getElementById('btn-import-clear');
+  const toggleGastosBtn = document.getElementById('btn-import-toggle-gastos');
+  const toggleGanhosBtn = document.getElementById('btn-import-toggle-ganhos');
 
-  const checkedRows = importPreviewRows.filter((r) => r.checked);
-  const totalGasto = checkedRows.filter((r) => r.tipo === 'gasto').reduce((acc, r) => acc + Number(r.valor || 0), 0);
-  const totalReceita = checkedRows.filter((r) => r.tipo === 'receita').reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const hasRows = importPreviewRows.length > 0;
+  columnsEl.classList.toggle('hidden', !hasRows);
+  emptyEl.classList.toggle('hidden', hasRows);
+  toggleGastosBtn.disabled = !hasRows;
+  toggleGanhosBtn.disabled = !hasRows;
+  clearBtn.disabled = !hasRows;
 
-  confirmBtn.disabled = !checkedRows.length;
-  clearBtn.disabled = !importPreviewRows.length;
+  const gastosRows = importPreviewRows
+    .filter((r) => r.tipo === 'gasto')
+    .slice()
+    .sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.idx - b.idx);
+  const ganhosRows = importPreviewRows
+    .filter((r) => r.tipo === 'receita')
+    .slice()
+    .sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.idx - b.idx);
 
-  if (!importPreviewRows.length) {
-    summaryEl.textContent = 'Nenhum extrato interpretado ainda.';
-    previewEl.innerHTML =
-      '<p class="empty-state">A prévia dos lançamentos aparece aqui após enviar o extrato. Confira as categorias sugeridas, ajuste o que quiser e importe.</p>';
-    return;
-  }
+  const renderColumn = (rows, listId) => {
+    const listEl = document.getElementById(listId);
+    if (!rows.length) {
+      listEl.innerHTML = '<p class="empty-state">Nenhum lançamento nesta coluna.</p>';
+      return;
+    }
 
-  summaryEl.textContent =
-    `${importPreviewRows.length} lançamento(s) na prévia • Selecionados: ${checkedRows.length} • ` +
-    `Gastos: ${formatCurrency(totalGasto)} • Ganhos: ${formatCurrency(totalReceita)}`;
+    let html = '';
+    let lastDate = null;
+    rows.forEach((row) => {
+      if (row.data !== lastDate) {
+        lastDate = row.data;
+        html += `<div class="import-date-group">${escapeHtml(formatDate(row.data))}</div>`;
+      }
 
-  previewEl.innerHTML = importPreviewRows
-    .map((row) => {
       const catList = row.tipo === 'receita' ? IMPORT_RECEITA_CATEGORIAS : IMPORT_GASTO_CATEGORIAS;
       const catOptions = catList
         .map((c) => `<option value="${escapeHtml(c)}" ${c === row.categoria ? 'selected' : ''}>${escapeHtml(c)}</option>`)
@@ -1565,31 +1579,62 @@ function renderImportPreview() {
         .map((p) => `<option value="${escapeHtml(p)}" ${p === row.forma_pagamento ? 'selected' : ''}>${p === '' ? 'Não informado' : escapeHtml(p)}</option>`)
         .join('');
 
-      return `
+      const badges = [
+        row.duplicate ? '<span class="badge recurring">Duplicado (já existe)</span>' : '',
+        row.ignore ? `<span class="badge">${escapeHtml(row.motivo || 'Sugestão: não importar')}</span>` : '',
+        row.uncertain && !row.ignore ? '<span class="badge">Conferir tipo</span>' : ''
+      ].filter(Boolean).join('');
+
+      html += `
         <div class="import-row ${row.checked ? '' : 'unchecked'}" data-import-idx="${row.idx}">
-          <label class="import-check" title="${row.checked ? 'Desmarcar lançamento' : 'Marcar lançamento'}">
-            <input type="checkbox" data-import-field="checked" ${row.checked ? 'checked' : ''} />
-          </label>
-          <input class="import-field-date" type="date" data-import-field="data" value="${escapeHtml(row.data)}" title="Data do lançamento" />
-          <input class="import-field-desc" type="text" data-import-field="descricao" value="${escapeHtml(row.descricao)}" title="Descrição" />
-          <input class="import-field-valor" type="number" step="0.01" min="0.01" data-import-field="valor" value="${Number(row.valor).toFixed(2)}" title="Valor" />
-          <select class="import-field-tipo" data-import-field="tipo" title="Natureza do lançamento">
-            <option value="gasto" ${row.tipo === 'gasto' ? 'selected' : ''}>Gasto</option>
-            <option value="receita" ${row.tipo === 'receita' ? 'selected' : ''}>Ganho</option>
-          </select>
-          <select class="import-field-cat" data-import-field="categoria" title="Categoria">${catOptions}</select>
-          ${row.tipo === 'receita'
-            ? '<span class="import-field-pgto-empty" aria-hidden="true">—</span>'
-            : `<select class="import-field-pgto" data-import-field="forma_pagamento" title="Forma de pagamento">${pgtoOptions}</select>`}
-          <span class="import-row-badges">
-            ${row.duplicate ? '<span class="badge recurring">Duplicado (já existe)</span>' : ''}
-            ${row.ignore ? `<span class="badge">${escapeHtml(row.motivo || 'Sugestão: não importar')}</span>` : ''}
-            ${row.uncertain && !row.ignore ? '<span class="badge">Conferir tipo</span>' : ''}
-          </span>
+          <div class="import-row-top">
+            <label class="import-check" title="${row.checked ? 'Desmarcar lançamento' : 'Marcar lançamento'}">
+              <input type="checkbox" data-import-field="checked" ${row.checked ? 'checked' : ''} />
+            </label>
+            <input class="import-field-date" type="date" data-import-field="data" value="${escapeHtml(row.data)}" title="Data do lançamento" />
+            <input class="import-field-valor" type="number" step="0.01" min="0.01" data-import-field="valor" value="${Number(row.valor).toFixed(2)}" title="Valor" />
+            <select class="import-field-tipo" data-import-field="tipo" title="Natureza do lançamento">
+              <option value="gasto" ${row.tipo === 'gasto' ? 'selected' : ''}>Gasto</option>
+              <option value="receita" ${row.tipo === 'receita' ? 'selected' : ''}>Ganho</option>
+            </select>
+          </div>
+          <input class="import-field-desc" type="text" data-import-field="descricao" value="${escapeHtml(row.descricao)}" title="Nome da transferência / lançamento" />
+          <div class="import-row-bottom">
+            <select class="import-field-cat" data-import-field="categoria" title="Categoria">${catOptions}</select>
+            ${row.tipo === 'receita'
+              ? ''
+              : `<select class="import-field-pgto" data-import-field="forma_pagamento" title="Forma de pagamento">${pgtoOptions}</select>`}
+          </div>
+          ${badges ? `<div class="import-row-badges">${badges}</div>` : ''}
         </div>
       `;
-    })
-    .join('');
+    });
+
+    listEl.innerHTML = html;
+  };
+
+  renderColumn(gastosRows, 'import-list-gastos');
+  renderColumn(ganhosRows, 'import-list-ganhos');
+
+  const checkedRows = importPreviewRows.filter((r) => r.checked);
+  const totalGasto = gastosRows.filter((r) => r.checked).reduce((acc, r) => acc + Number(r.valor || 0), 0);
+  const totalGanho = ganhosRows.filter((r) => r.checked).reduce((acc, r) => acc + Number(r.valor || 0), 0);
+
+  document.getElementById('import-total-gastos').textContent = formatCurrency(totalGasto);
+  document.getElementById('import-total-ganhos').textContent = formatCurrency(totalGanho);
+  document.getElementById('import-count-gastos').textContent = `(${gastosRows.length})`;
+  document.getElementById('import-count-ganhos').textContent = `(${ganhosRows.length})`;
+
+  const gastosAllChecked = gastosRows.length > 0 && gastosRows.every((r) => r.checked);
+  const ganhosAllChecked = ganhosRows.length > 0 && ganhosRows.every((r) => r.checked);
+  toggleGastosBtn.textContent = gastosAllChecked ? 'Desmarcar todos' : 'Marcar todos';
+  toggleGanhosBtn.textContent = ganhosAllChecked ? 'Desmarcar todos' : 'Marcar todos';
+
+  confirmBtn.disabled = !checkedRows.length;
+
+  summaryEl.textContent = hasRows
+    ? `${importPreviewRows.length} lançamento(s) lidos • Selecionados: ${checkedRows.length} • Gastos: ${formatCurrency(totalGasto)} • Ganhos: ${formatCurrency(totalGanho)}`
+    : 'Nenhum extrato interpretado ainda.';
 }
 
 async function handleImportFile(file) {
@@ -1667,6 +1712,18 @@ function setupImportExtrato() {
 
     renderImportPreview();
   });
+
+  const toggleImportColumn = (tipo) => {
+    const rows = importPreviewRows.filter((r) => r.tipo === tipo);
+    if (!rows.length) return;
+    const target = !rows.every((r) => r.checked);
+    rows.forEach((r) => {
+      r.checked = target && !r.ignore;
+    });
+    renderImportPreview();
+  };
+  document.getElementById('btn-import-toggle-gastos').addEventListener('click', () => toggleImportColumn('gasto'));
+  document.getElementById('btn-import-toggle-ganhos').addEventListener('click', () => toggleImportColumn('receita'));
 
   document.getElementById('btn-import-clear').addEventListener('click', () => {
     importPreviewRows = [];

@@ -1371,3 +1371,25 @@ select:focus {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* ===== Prévia em duas colunas: gastos x ganhos, agrupados por dia ===== */
+.import-preview-wrap { width: 100%; }
+.import-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; margin-top: 6px; }
+.import-columns.hidden { display: none; }
+.import-col { border: 1px solid rgba(38, 51, 73, 0.85); border-radius: 14px; padding: 12px 12px 10px; background: rgba(15, 23, 42, 0.55); min-width: 0; }
+.import-col-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.import-col-header h3 { margin: 0; font-size: 1rem; }
+.import-col-header h3 small { color: var(--muted); font-weight: 600; margin-left: 4px; }
+.import-col-header .col-actions { display: flex; align-items: center; gap: 8px; }
+.import-date-group { margin: 12px 0 6px; font-weight: 700; font-size: 0.82rem; color: var(--accent); }
+.import-col-list { display: flex; flex-direction: column; gap: 8px; }
+.import-row { flex-direction: column; align-items: stretch; gap: 6px; }
+.import-row-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.import-row-bottom { display: flex; gap: 6px; flex-wrap: wrap; }
+.import-row .import-field-date { width: 136px; }
+.import-row .import-field-valor { width: 104px; }
+.import-row .import-field-tipo { width: 92px; }
+.import-row .import-field-desc { width: 100%; }
+.import-row .import-field-cat { flex: 1 1 150px; width: auto; }
+.import-row .import-field-pgto { flex: 1 1 150px; width: auto; }
+.import-row .import-row-badges { flex-basis: auto; }
