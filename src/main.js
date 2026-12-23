@@ -1556,6 +1556,30 @@ function renderImportPreview() {
     .slice()
     .sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.idx - b.idx);
 
+  const gastosByDate = {};
+  gastosRows.forEach((r) => {
+    gastosByDate[r.data] = (gastosByDate[r.data] || 0) + Number(r.valor || 0);
+  });
+  const ganhosByDate = {};
+  ganhosRows.forEach((r) => {
+    ganhosByDate[r.data] = (ganhosByDate[r.data] || 0) + Number(r.valor || 0);
+  });
+
+  const renderDayHeader = (date) => {
+    const saidas = gastosByDate[date] || 0;
+    const entradas = ganhosByDate[date] || 0;
+    const saldoDia = entradas - saidas;
+    return `
+      <div class="import-date-group">
+        <span class="import-day-title">${escapeHtml(formatDate(date))}</span>
+        <span class="import-day-totals">
+          Saídas: ${formatCurrency(saidas)} • Entradas: ${formatCurrency(entradas)} • Saldo do dia:
+          <strong class="${saldoDia >= 0 ? 'positive' : 'negative'}">${formatCurrency(saldoDia)}</strong>
+        </span>
+      </div>
+    `;
+  };
+
   const renderColumn = (rows, listId) => {
     const listEl = document.getElementById(listId);
     if (!rows.length) {
@@ -1568,7 +1592,7 @@ function renderImportPreview() {
     rows.forEach((row) => {
       if (row.data !== lastDate) {
         lastDate = row.data;
-        html += `<div class="import-date-group">${escapeHtml(formatDate(row.data))}</div>`;
+        html += renderDayHeader(row.data);
       }
 
       const catList = row.tipo === 'receita' ? IMPORT_RECEITA_CATEGORIAS : IMPORT_GASTO_CATEGORIAS;

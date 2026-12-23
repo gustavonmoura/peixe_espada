@@ -1393,3 +1393,8 @@ select:focus {
 .import-row .import-field-cat { flex: 1 1 150px; width: auto; }
 .import-row .import-field-pgto { flex: 1 1 150px; width: auto; }
 .import-row .import-row-badges { flex-basis: auto; }
+
+/* Totais por dia no cabeçalho dos grupos da prévia do extrato */
+.import-date-group { display: flex; flex-direction: column; gap: 2px; margin: 12px 0 6px; }
+.import-day-title { font-weight: 700; font-size: 0.82rem; color: var(--accent); }
+.import-day-totals { color: var(--muted); font-weight: 600; font-size: 0.78rem; }

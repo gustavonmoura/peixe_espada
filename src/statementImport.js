@@ -146,8 +146,9 @@ function parseMoneyToken(token) {
     if (!/\.\d{1,2}$/.test(raw)) raw = raw.replace(/\./g, '');
   }
 
-  // Documentos, códigos de boleto e agências não são valores.
-  if (raw.replace(/[.,]/g, '').length > 12) return null;
+  // Documentos, códigos de boleto, agências e contas não são valores:
+  // limita a 9 dígitos significativos e exige formato monetário no chamador.
+  if (raw.replace(/[.,]/g, '').length > 9) return null;
 
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return null;
@@ -159,15 +160,18 @@ function collectMoneyTokens(source) {
   return matches.map((m) => parseMoneyToken(m)).filter(Boolean);
 }
 
-// Escolhe o valor da movimentação entre os candidatos: prefere tokens com
-// decimais; um inteiro puro só vale quando a célula inteira é só o número.
-function chooseMoneyToken(source) {
+// Escolhe o valor da movimentação entre os candidatos: um número só vale como
+// valor quando tem centavos (separador decimal). Inteiros puros são agência,
+// conta, documento ou código e são descartados; a exceção é quando a coluna em
+// si é uma coluna de valor/entrada/saída do banco (allowBare).
+function chooseMoneyToken(source, allowBare = false) {
   const text = normalizeText(source);
   if (!text || !/\d/.test(text)) return null;
   const tokens = collectMoneyTokens(text);
   if (!tokens.length) return null;
   const withDecimals = tokens.filter((t) => !t.bare);
   if (withDecimals.length) return withDecimals[withDecimals.length - 1];
+  if (!allowBare) return null;
   const pureNumber = /^-?\(?\d[\d.,]*\)?$/.test(text);
   return pureNumber ? tokens[tokens.length - 1] : null;
 }
@@ -345,8 +349,9 @@ function looksLikeSkipRow(text) {
     /extrato de/.test(t) ||
     /resumo das movimenta/.test(t) ||
     /periodo de/.test(t) ||
-    /^\s*cnpj/i.test(t) ||
-    /^\s*ag[ée]ncia/i.test(t)
+    /\bagencia\b/.test(t) ||
+    /\bconta\b.*\d{4,}/.test(t) ||
+    /cnpj|cpf|endereco|telefone|titular|cliente\b/.test(t)
   );
 }
 
@@ -375,10 +380,10 @@ function detectHeader(rows) {
   return null;
 }
 
-function tokenFromCell(cell) {
+function tokenFromCell(cell, allowBare = false) {
   if (cell == null || cell instanceof Date) return null;
   const text = normalizeText(cell);
-  return chooseMoneyToken(text);
+  return chooseMoneyToken(text, allowBare);
 }
 
 function rowToTransactionMapped(cells, map) {
@@ -393,8 +398,8 @@ function rowToTransactionMapped(cells, map) {
   let valor = null;
   let natureza = null;
 
-  const entTok = tokenFromCell(get(map.entradaIdx));
-  const saiTok = tokenFromCell(get(map.saidaIdx));
+  const entTok = tokenFromCell(get(map.entradaIdx), true);
+  const saiTok = tokenFromCell(get(map.saidaIdx), true);
   if (entTok) {
     valor = entTok.value;
     natureza = 'credito';
@@ -404,7 +409,7 @@ function rowToTransactionMapped(cells, map) {
   }
 
   if (valor == null && map.valorIdx > -1) {
-    const tok = tokenFromCell(get(map.valorIdx));
+    const tok = tokenFromCell(get(map.valorIdx), true);
     if (tok) {
       valor = tok.value;
       natureza = tok.negative ? 'debito' : null;
