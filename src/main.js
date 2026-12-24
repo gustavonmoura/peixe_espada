@@ -308,6 +308,7 @@ function renderGastos() {
             <strong class="negative">-${formatCurrency(g.valor)}</strong>
           </div>
           <button class="delete-item-btn" data-delete-table="gastos" data-delete-id="${g.id}" title="Excluir gasto" type="button">×</button>
+          <button class="edit-item-btn" data-edit-table="gastos" data-edit-id="${g.id}" title="Editar gasto" type="button">✎</button>
         </div>
       </div>
     `
@@ -341,6 +342,7 @@ function renderReceitas() {
             <strong class="positive">+${formatCurrency(r.valor)}</strong>
           </div>
           <button class="delete-item-btn" data-delete-table="receitas" data-delete-id="${r.id}" title="Excluir ganho" type="button">×</button>
+          <button class="edit-item-btn" data-edit-table="receitas" data-edit-id="${r.id}" title="Editar ganho" type="button">✎</button>
         </div>
       </div>
     `
@@ -392,6 +394,7 @@ function renderInvestimentos() {
               <small>Aporte: ${formatCurrency(aportado)} (${signal}${pct.toFixed(2)}%)</small>
             </div>
             <button class="delete-item-btn" data-delete-table="investimentos" data-delete-id="${inv.id}" title="Excluir investimento" type="button">×</button>
+            <button class="edit-item-btn" data-edit-table="investimentos" data-edit-id="${inv.id}" title="Editar investimento" type="button">✎</button>
           </div>
         </div>
       `;
@@ -510,6 +513,7 @@ function renderContasProximoMes() {
             <strong class="negative">-${formatCurrency(c.valor)}</strong>
           </div>
           <button class="delete-item-btn" data-delete-table="contas_proximo_mes" data-delete-id="${c.id}" title="Excluir conta" type="button">×</button>
+          <button class="edit-item-btn" data-edit-table="contas_proximo_mes" data-edit-id="${c.id}" title="Editar conta" type="button">✎</button>
         </div>
       </div>
     `
@@ -1816,6 +1820,221 @@ function setupImportExtrato() {
   });
 }
 
+// ===== Edição inline de registros =====
+
+const EDIT_GASTO_CATEGORIAS = [
+  'Moradia', 'Alimentação', 'Contas Fixas', 'Transporte', 'UBER/99', 'Saúde',
+  'Educação', 'Lazer', 'Compras', 'Pessoas', 'Cartão de Crédito', 'Dízimo',
+  'Streaming', 'Sócio (Parque Aquático / Clubes)', 'Outros'
+];
+const EDIT_RECEITA_CATEGORIAS = ['Salário', 'Renda Extra', 'Rendimentos', 'Reembolso', 'PESSOAS', 'Outros'];
+const EDIT_CONTA_CATEGORIAS   = ['Pessoas', 'Cartão de Crédito', 'Dízimo', 'Streaming', 'Sócio (Parque Aquático / Clubes)', 'Outros'];
+const EDIT_PAGAMENTOS = ['PIX', 'Cartão de Crédito', 'Cartão de Débito', 'Boleto', 'Débito Automático', 'TED/DOC', 'Dinheiro', 'Não informado'];
+const EDIT_INV_TIPOS  = ['Tesouro Direto', 'Renda Fixa', 'Reserva de Emergência', 'FIIs', 'Ações', 'ETFs', 'Cripto', 'Outros'];
+
+function selOpts(list, current) {
+  return list.map((v) => `<option value="${escapeHtml(v)}" ${v === current ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('');
+}
+
+function buildEditModal(table, record) {
+  const id = record.id;
+  if (table === 'gastos') {
+    return `
+      <form class="edit-inline-form stack-form" data-edit-table="gastos" data-edit-id="${id}">
+        <div class="row-2">
+          <label>Descrição<input name="descricao" type="text" value="${escapeHtml(record.descricao)}" required /></label>
+          <label>Valor (R$)<input name="valor" type="number" step="0.01" min="0.01" value="${Number(record.valor).toFixed(2)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Categoria<select name="categoria">${selOpts(EDIT_GASTO_CATEGORIAS, record.categoria)}</select></label>
+          <label>Forma de Pagamento<select name="forma_pagamento">${selOpts(EDIT_PAGAMENTOS, record.forma_pagamento)}</select></label>
+        </div>
+        <div class="row-2">
+          <label>Data<input name="data_gasto" type="date" value="${escapeHtml(record.data_gasto)}" required /></label>
+          <label class="checkbox-row" style="align-self:flex-end;padding-bottom:6px">
+            <input name="recorrente" type="checkbox" ${record.recorrente ? 'checked' : ''} />
+            <span>Recorrente</span>
+          </label>
+        </div>
+        <div class="edit-actions">
+          <button type="submit" class="btn-primary">Salvar</button>
+          <button type="button" class="btn-secondary edit-cancel-btn">Cancelar</button>
+        </div>
+      </form>`;
+  }
+  if (table === 'receitas') {
+    return `
+      <form class="edit-inline-form stack-form" data-edit-table="receitas" data-edit-id="${id}">
+        <div class="row-2">
+          <label>Descrição<input name="descricao" type="text" value="${escapeHtml(record.descricao)}" required /></label>
+          <label>Valor (R$)<input name="valor" type="number" step="0.01" min="0.01" value="${Number(record.valor).toFixed(2)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Categoria<select name="categoria">${selOpts(EDIT_RECEITA_CATEGORIAS, record.categoria)}</select></label>
+          <label>Data<input name="data_receita" type="date" value="${escapeHtml(record.data_receita)}" required /></label>
+        </div>
+        <label class="checkbox-row">
+          <input name="recorrente" type="checkbox" ${record.recorrente ? 'checked' : ''} />
+          <span>Ganho fixo / mensal</span>
+        </label>
+        <div class="edit-actions">
+          <button type="submit" class="btn-primary">Salvar</button>
+          <button type="button" class="btn-secondary edit-cancel-btn">Cancelar</button>
+        </div>
+      </form>`;
+  }
+  if (table === 'contas_proximo_mes') {
+    return `
+      <form class="edit-inline-form stack-form" data-edit-table="contas_proximo_mes" data-edit-id="${id}">
+        <div class="row-2">
+          <label>Descrição<input name="descricao" type="text" value="${escapeHtml(record.descricao)}" required /></label>
+          <label>Valor (R$)<input name="valor" type="number" step="0.01" min="0.01" value="${Number(record.valor).toFixed(2)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Categoria<select name="categoria">${selOpts(EDIT_CONTA_CATEGORIAS, record.categoria)}</select></label>
+          <label>Forma de Pagamento<select name="forma_pagamento">${selOpts(EDIT_PAGAMENTOS, record.forma_pagamento)}</select></label>
+        </div>
+        <div class="row-2">
+          <label>Vencimento<input name="data_vencimento" type="date" value="${escapeHtml(record.data_vencimento)}" required /></label>
+          <label class="checkbox-row" style="align-self:flex-end;padding-bottom:6px">
+            <input name="recorrente" type="checkbox" ${record.recorrente ? 'checked' : ''} />
+            <span>Recorrente</span>
+          </label>
+        </div>
+        <div class="edit-actions">
+          <button type="submit" class="btn-primary">Salvar</button>
+          <button type="button" class="btn-secondary edit-cancel-btn">Cancelar</button>
+        </div>
+      </form>`;
+  }
+  if (table === 'investimentos') {
+    return `
+      <form class="edit-inline-form stack-form" data-edit-table="investimentos" data-edit-id="${id}">
+        <div class="row-2">
+          <label>Ativo<input name="ativo" type="text" value="${escapeHtml(record.ativo)}" required /></label>
+          <label>Corretora<input name="corretora" type="text" value="${escapeHtml(record.corretora)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Tipo<select name="tipo">${selOpts(EDIT_INV_TIPOS, record.tipo)}</select></label>
+          <label>Data do Aporte<input name="data_aporte" type="date" value="${escapeHtml(record.data_aporte)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Valor Aportado (R$)<input name="valor_aportado" type="number" step="0.01" min="0.01" value="${Number(record.valor_aportado).toFixed(2)}" required /></label>
+          <label>Valor Atual (R$)<input name="valor_atual" type="number" step="0.01" min="0" value="${Number(record.valor_atual).toFixed(2)}" required /></label>
+        </div>
+        <div class="row-2">
+          <label>Rentabilidade % a.a.<input name="rentabilidade_anual" type="number" step="0.01" value="${Number(record.rentabilidade_anual || 0).toFixed(2)}" /></label>
+          <label>Observações<input name="observacoes" type="text" value="${escapeHtml(record.observacoes || '')}" /></label>
+        </div>
+        <div class="edit-actions">
+          <button type="submit" class="btn-primary">Salvar</button>
+          <button type="button" class="btn-secondary edit-cancel-btn">Cancelar</button>
+        </div>
+      </form>`;
+  }
+  return '';
+}
+
+function setupEditHandlers() {
+  // Abre o form de edição inline no item clicado.
+  document.addEventListener('click', (e) => {
+    const editBtn = e.target.closest('[data-edit-table]');
+    if (!editBtn || editBtn.tagName !== 'BUTTON') return;
+
+    const table = editBtn.dataset.editTable;
+    const id    = Number(editBtn.dataset.editId);
+    const row   = editBtn.closest('.record-item');
+    if (!row) return;
+
+    // Se já tem um form aberto neste item, fecha (toggle).
+    const existing = row.querySelector('.edit-inline-form');
+    if (existing) { existing.closest('.edit-inline-wrap')?.remove(); return; }
+
+    // Fecha qualquer outro form aberto na página.
+    document.querySelectorAll('.edit-inline-wrap').forEach((el) => el.remove());
+
+    let record = null;
+    if (table === 'gastos')             record = state.gastos.find((r) => r.id === id);
+    if (table === 'receitas')           record = state.receitas.find((r) => r.id === id);
+    if (table === 'contas_proximo_mes') record = state.contasProximoMes.find((r) => r.id === id);
+    if (table === 'investimentos')      record = state.investimentos.find((r) => r.id === id);
+    if (!record) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'edit-inline-wrap';
+    wrap.innerHTML = buildEditModal(table, record);
+    row.after(wrap);
+    wrap.querySelector('input, select')?.focus();
+  });
+
+  // Cancela com o botão Cancelar.
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.edit-cancel-btn')) {
+      e.target.closest('.edit-inline-wrap')?.remove();
+    }
+  });
+
+  // Salva via submit do form.
+  document.addEventListener('submit', async (e) => {
+    const form = e.target.closest('.edit-inline-form');
+    if (!form) return;
+    e.preventDefault();
+
+    const table = form.dataset.editTable;
+    const id    = Number(form.dataset.editId);
+    const data  = Object.fromEntries(new FormData(form).entries());
+
+    // Converte tipos.
+    const payload = {};
+    if (table === 'gastos') {
+      payload.descricao       = data.descricao.trim();
+      payload.categoria       = data.categoria;
+      payload.valor           = Number(data.valor);
+      payload.forma_pagamento = data.forma_pagamento;
+      payload.data_gasto      = data.data_gasto;
+      payload.recorrente      = !!data.recorrente;
+    } else if (table === 'receitas') {
+      payload.descricao    = data.descricao.trim();
+      payload.categoria    = data.categoria;
+      payload.valor        = Number(data.valor);
+      payload.data_receita = data.data_receita;
+      payload.recorrente   = !!data.recorrente;
+    } else if (table === 'contas_proximo_mes') {
+      payload.descricao       = data.descricao.trim();
+      payload.categoria       = data.categoria;
+      payload.valor           = Number(data.valor);
+      payload.forma_pagamento = data.forma_pagamento;
+      payload.data_vencimento = data.data_vencimento;
+      payload.recorrente      = !!data.recorrente;
+    } else if (table === 'investimentos') {
+      payload.ativo               = data.ativo.trim();
+      payload.corretora           = data.corretora.trim();
+      payload.tipo                = data.tipo;
+      payload.data_aporte         = data.data_aporte;
+      payload.valor_aportado      = Number(data.valor_aportado);
+      payload.valor_atual         = Number(data.valor_atual);
+      payload.rentabilidade_anual = Number(data.rentabilidade_anual || 0);
+      payload.observacoes         = data.observacoes?.trim() || null;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]');
+    submitBtn.disabled = true;
+    hideBanner();
+
+    const { error } = await supabase.from(table).update(payload).eq('id', id).eq('user_id', state.user.id);
+
+    if (error) {
+      submitBtn.disabled = false;
+      showBanner(`Erro ao salvar: ${error.message}`, 'error');
+      return;
+    }
+
+    form.closest('.edit-inline-wrap')?.remove();
+    showBanner('Registro atualizado!', 'success');
+    await loadAllData();
+  });
+}
+
 const BG_COLORS = [
   '#0284c7', '#2563eb', '#7c3aed', '#db2777', '#e11d48',
   '#ea580c', '#d97706', '#059669', '#0d9488', '#334155', '#111827', '#facc15'
@@ -2012,6 +2231,7 @@ setupTabs();
 setupQuickExpenses();
 setupQuickContas();
 setupImportExtrato();
+setupEditHandlers();
 setupActions();
 setupAuth();
 setupProfileCustomizer();
