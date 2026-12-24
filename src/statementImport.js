@@ -502,7 +502,128 @@ function extractFromRows(rows) {
   return out;
 }
 
-// ---- Linhas de texto / PDF ----
+// ---- Nubank / extrato estruturado por blocos de dia ----
+// Padrão: "DD MMM AAAA  Total de entradas/saídas  +/- VALOR"
+//         seguido de N linhas: "Tipo de transação   NOME - dados bancários   VALOR"
+// Queremos: dia, nome (até o primeiro " - " ou até fim), valor, natureza.
+const NUBANK_DATE_RE = /^(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+(\d{4})/i;
+const NUBANK_DAY_TOTAL_RE = /Total de (entradas|sa[íi]das)/i;
+const NUBANK_TX_TYPE_RE =
+  /^(Transfer[eê]ncia\s+(recebida|enviada|Recebida)\s+(pelo\s+Pix|por\s+Pix)?|Compra\s+no\s+d[ée]bito\s+via\s+NuPay|Reembolso\s+recebido|Resgate\s+RDB|Aplica[çc][ãa]o\s+RDB|Pagamento\s+de\s+(parcela\s+de\s+empr[ée]stimo|fatura)|D[ée]bito\s+em\s+conta|Estorno\b)/i;
+const NUBANK_JUNK_RE =
+  /^(Ag[eê]ncia|Conta[:\s]|CNPJ|CPF|\d{2}\.\d{3}\.\d{3}\/|Tem alguma d[úu]vida|Mande uma mensagem|Atendimento|Caso a solu|fale com|Extrato gerado|Nu Financeira|Nu Pagamentos|Asseguramos|N[ãa]o nos responsabili|O saldo l[íi]quido|\d{4,}-\d|^\d{1,4}-\d$|^\d{5,}$)/i;
+
+// Remove o prefixo do tipo de transação do nome (ex: "Transferência enviada pelo Pix NOME...")
+// e remove tudo a partir do primeiro " - " que inicia dados bancários.
+function extractNameFromDesc(raw) {
+  let stripped = normalizeText(raw);
+
+  // Remove prefixo de tipo de transação do início (quando vem junto com o nome na mesma linha).
+  stripped = stripped
+    .replace(/^Transfer[eê]ncia\s+(recebida|enviada|Recebida)\s+(pelo\s+Pix|por\s+Pix)?\s*/i, '')
+    .replace(/^Reembolso\s+recebido\s+(pelo\s+Pix)?\s*/i, '')
+    .replace(/^Compra\s+no\s+d[ée]bito\s+via\s+NuPay\s*/i, 'NuPay ')
+    .replace(/^Pagamento\s+de\s+parcela\s+de\s+empr[ée]stimo\s*/i, 'Parcela de Empréstimo ')
+    .replace(/^Pagamento\s+de\s+fatura\s*/i, 'Pagamento de Fatura ')
+    .replace(/^D[ée]bito\s+em\s+conta\s*/i, 'Débito em Conta ')
+    .replace(/^Resgate\s+RDB\s*/i, 'Resgate RDB ')
+    .replace(/^Aplica[çc][ãa]o\s+RDB\s*/i, 'Aplicação RDB ')
+    .replace(/^Estorno\s*/i, 'Estorno ')
+    .trim();
+
+  // Remove CNPJ embutido: "NOME - 12.345.678/0001-90 - BANCO ..."
+  const cnpjIdx = stripped.search(/\s+-\s+[\d•]{2,3}[.\d•]{5,}[/\d•]{0,8}-[\d•]{2,}/);
+  if (cnpjIdx > 0) return stripped.slice(0, cnpjIdx).trim();
+
+  // Sem CNPJ: corta no primeiro " - BANCO"
+  const bankIdx = stripped.search(/\s+-\s+(BCO|BANCO|ITAÚ|CAIXA|BRADESCO|STONE|MERCADO|NU PAG|NEON|PICPAY|CLOUDWALK|FISERV|99PAY|INTER|SANTANDER|\w+ IP\s+S\.A\.)/i);
+  if (bankIdx > 0) return stripped.slice(0, bankIdx).trim();
+
+  return stripped || raw.trim();
+}
+
+function parseNubankLines(lines) {
+  const out = [];
+  let currentDate = null;
+  let currentNatureza = null;
+  let currentTxType = null;
+  let pendingName = null;
+
+  const pushIfValid = (name, valor, natureza, date) => {
+    if (!name || !valor || !date) return;
+    // Natureza pode ser deduzida do tipo de transação mesmo sem bloco de total:
+    // "recebida/Recebida" → entrada; "enviada" → saída.
+    let nat = natureza;
+    if (!nat) {
+      if (/recebid|recebida/i.test(name)) nat = 'credito';
+      else if (/enviad|enviada/i.test(name)) nat = 'debito';
+    }
+    const descricao = extractNameFromDesc(name);
+    if (!descricao || descricao.length < 2) return;
+    out.push({ data: date, descricao, valor, natureza: nat });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = normalizeText(lines[i]);
+    if (!line) continue;
+
+    if (NUBANK_JUNK_RE.test(line)) { currentTxType = null; pendingName = null; continue; }
+
+    const dateMatch = line.match(NUBANK_DATE_RE);
+    if (dateMatch) {
+      const day = dateMatch[1].padStart(2, '0');
+      const month = String(MESES_PT_CURTO[dateMatch[2].toLowerCase()] || 1).padStart(2, '0');
+      currentDate = `${dateMatch[3]}-${month}-${day}`;
+      currentNatureza = null; currentTxType = null; pendingName = null;
+      continue;
+    }
+
+    if (!currentDate) continue;
+
+    if (NUBANK_DAY_TOTAL_RE.test(line)) {
+      currentNatureza = /entradas/i.test(line) ? 'credito' : 'debito';
+      currentTxType = null; pendingName = null;
+      continue;
+    }
+
+    if (NUBANK_TX_TYPE_RE.test(line)) {
+      pendingName = null;
+      currentTxType = line; // guarda original para detectar natureza depois se necessário
+      continue;
+    }
+
+    const valueMatch = line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*$/);
+    if (valueMatch) {
+      const valor = parseMoneyToken(valueMatch[1]);
+      if (valor && valor.value > 0) {
+        const beforeValue = line.slice(0, line.lastIndexOf(valueMatch[1])).trim();
+        let name = pendingName
+          ? `${pendingName} ${beforeValue}`.trim()
+          : beforeValue || currentTxType || 'Lançamento importado';
+        if (!beforeValue && !pendingName) name = currentTxType || 'Lançamento importado';
+        pushIfValid(name, valor.value, currentNatureza, currentDate);
+        pendingName = null; currentTxType = null;
+        continue;
+      }
+    }
+
+    if (/[a-zA-ZÀ-ú]{3,}/.test(line) && !/^\d{3,}/.test(line) && !NUBANK_JUNK_RE.test(line)) {
+      pendingName = pendingName ? `${pendingName} ${line}`.trim().slice(0, 120) : line;
+    }
+  }
+
+  return out;
+}
+
+function looksLikeNubank(lines) {
+  const sample = lines.slice(0, 40).join(' ');
+  return (
+    /Total de entradas|Total de sa[íi]das/i.test(sample) &&
+    /\d{1,2}\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+\d{4}/i.test(sample)
+  );
+}
+
+// ---- Linhas genéricas de texto / PDF ----
 // Cobre extratos em que a data vem numa linha e o valor em outra, além de
 // descrições que continuam na linha seguinte (comum em PDF de banco).
 function extractFromLines(lines) {
@@ -687,12 +808,14 @@ async function spreadsheetToRows(buffer) {
 }
 
 function dedupeTransactions(txs) {
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const tx of txs) {
     const key = `${tx.data}|${tx.valor.toFixed(2)}|${tx.descricao.toLowerCase().slice(0, 60)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const count = seen.get(key) || 0;
+    // Permite duplicatas reais (mesmo dia, mesmo valor, mesmo nome) até 5 ocorrências.
+    if (count >= 5) continue;
+    seen.set(key, count + 1);
     out.push(tx);
   }
   return out;
@@ -713,7 +836,11 @@ export async function parseStatementFile(file) {
 
   if (ext === 'pdf' || file.type === 'application/pdf') {
     const lines = await pdfToLines(buffer);
-    transactions = extractFromLines(lines);
+    if (looksLikeNubank(lines)) {
+      transactions = parseNubankLines(lines);
+    } else {
+      transactions = extractFromLines(lines);
+    }
     if (!transactions.length) {
       warnings.push('Nenhuma transação reconhecida no PDF. Tente exportar o extrato em CSV/OFX ou cole o texto na área abaixo.');
     }
@@ -760,6 +887,11 @@ export function parseStatementText(text) {
   }
   if (looksLikeQif(trimmed)) {
     return { transactions: dedupeTransactions(qifToTransactions(trimmed)), warnings: [], fileName: 'Texto colado' };
+  }
+  // Detecta texto colado de PDF Nubank (ex: copiar/colar do leitor de PDF).
+  const pastedLines = trimmed.split(/\r?\n/);
+  if (looksLikeNubank(pastedLines)) {
+    return { transactions: dedupeTransactions(parseNubankLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
   }
 
   const rows = csvToRows(trimmed);
