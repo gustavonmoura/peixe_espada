@@ -776,35 +776,83 @@ async function pdfToLines(buffer) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
 
   const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
-  const lines = [];
-  for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
-    const page = await doc.getPage(pageNum);
-    const content = await page.getTextContent();
-    const items = (content.items || [])
-      .filter((it) => it.str && it.str.trim())
-      .map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
-      .sort((a, b) => b.y - a.y || a.x - b.x);
+  const allItems = [];   // todos os itens de todas as páginas com posição
+  const lines    = [];   // linhas simples (Y agrupado)
 
-    let bucket = [];
-    let bucketY = null;
-    const flush = () => {
-      if (bucket.length) {
-        lines.push(bucket.sort((a, b) => a.x - b.x).map((i) => i.str).join(' '));
-      }
-      bucket = [];
-    };
-    for (const item of items) {
-      if (bucketY === null || Math.abs(item.y - bucketY) < 2.5) {
-        bucket.push(item);
-        bucketY = bucketY === null ? item.y : bucketY;
-      } else {
-        flush();
-        bucket = [item];
-        bucketY = item.y;
-      }
-    }
-    flush();
+  for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
+    const page    = await doc.getPage(pageNum);
+    const content = await page.getTextContent();
+    const items   = (content.items || [])
+      .filter((it) => it.str && it.str.trim())
+      .map((it) => ({
+        str:  it.str,
+        x:    Math.round(it.transform[4]),
+        y:    Math.round(it.transform[5]),
+        page: pageNum
+      }));
+
+    // Agrupa por Y (tolerância 3px) → linhas simples ordenadas topo→baixo.
+    const byY = new Map();
+    items.forEach((it) => {
+      const key = [...byY.keys()].find((k) => Math.abs(k - it.y) <= 3) ?? it.y;
+      if (!byY.has(key)) byY.set(key, []);
+      byY.get(key).push(it);
+    });
+
+    [...byY.entries()]
+      .sort((a, b) => b[0] - a[0])   // y decrescente = topo→baixo
+      .forEach(([, bucket]) => {
+        const text = bucket.sort((a, b) => a.x - b.x).map((i) => i.str).join(' ').trim();
+        if (text) lines.push(text);
+      });
+
+    allItems.push(...items);
   }
+
+  return { lines, rawItems: allItems };
+}
+
+// Extração alternativa para PDFs multi-coluna (como Nubank):
+// separa as colunas horizontais por X e ordena cada coluna de cima para baixo.
+function pdfItemsToColumnLines(items) {
+  if (!items.length) return [];
+
+  // Encontra a largura da página aproximada.
+  const maxX = Math.max(...items.map((i) => i.x));
+
+  // Divide em 3 faixas de X: col1 (data/tipo), col2 (nome), col3 (valor).
+  // Nubank: col1 ≈ 0–22% da largura, col2 ≈ 22–75%, col3 ≈ 75–100%.
+  const c1Max = maxX * 0.22;
+  const c2Max = maxX * 0.75;
+
+  // Agrupa por página+Y (tolerância 4px) para montar linhas lógicas por coluna.
+  const rows = new Map();
+  items.forEach((it) => {
+    const rowKey = `${it.page}:${Math.round(it.y / 4) * 4}`;
+    if (!rows.has(rowKey)) rows.set(rowKey, { y: it.y, page: it.page, c1: [], c2: [], c3: [] });
+    const row = rows.get(rowKey);
+    if (it.x <= c1Max)      row.c1.push(it);
+    else if (it.x <= c2Max) row.c2.push(it);
+    else                    row.c3.push(it);
+  });
+
+  // Ordena as linhas por página e y decrescente.
+  const sorted = [...rows.values()].sort((a, b) =>
+    a.page !== b.page ? a.page - b.page : b.y - a.y
+  );
+
+  // Para cada linha lógica, emite cada coluna não vazia como linha separada.
+  const lines = [];
+  sorted.forEach((row) => {
+    const toStr = (cells) => cells.sort((a, b) => a.x - b.x).map((i) => i.str).join(' ').trim();
+    const t1 = toStr(row.c1);
+    const t2 = toStr(row.c2);
+    const t3 = toStr(row.c3);
+    if (t1) lines.push(t1);
+    if (t2) lines.push(t2);
+    if (t3) lines.push(t3);
+  });
+
   return lines;
 }
 
@@ -847,14 +895,28 @@ export async function parseStatementFile(file) {
   let transactions = [];
 
   if (ext === 'pdf' || file.type === 'application/pdf') {
-    const lines = await pdfToLines(buffer);
+    const { lines, rawItems } = await pdfToLines(buffer);
     if (looksLikeNubank(lines)) {
       transactions = parseNubankLines(lines);
-    } else {
+    }
+    // Se ainda não achou nada, tenta com colunas separadas (PDF multi-coluna).
+    if (!transactions.length) {
+      const colLines = pdfItemsToColumnLines(rawItems);
+      if (looksLikeNubank(colLines)) {
+        transactions = parseNubankLines(colLines);
+      }
+    }
+    if (!transactions.length) {
       transactions = extractFromLines(lines);
     }
     if (!transactions.length) {
       warnings.push('Nenhuma transação reconhecida no PDF. Tente exportar o extrato em CSV/OFX ou cole o texto na área abaixo.');
+      // Debug: imprime as 60 primeiras linhas extraídas para diagnóstico.
+      if (typeof console !== 'undefined') {
+        console.group('[Importar Extrato] Linhas brutas do PDF (primeiras 60):');
+        lines.slice(0, 60).forEach((l, i) => console.log(i, JSON.stringify(l)));
+        console.groupEnd();
+      }
     }
   } else if (['xlsx', 'xls', 'xlsm', 'ods'].includes(ext)) {
     const rows = await spreadsheetToRows(buffer);
