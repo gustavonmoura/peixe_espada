@@ -1,4 +1,4 @@
-// Leitura e interpretação de extratos bancários em qualquer formato comum:
+﻿// Leitura e interpretação de extratos bancários em qualquer formato comum:
 // PDF, OFX, QIF, CSV, TXT, HTML e planilhas (XLS/XLSX/ODS).
 // Converte o arquivo em transações normalizadas: data ISO, descrição (nome da
 // transferência), valor positivo e natureza gasto/receita, usando cabeçalhos
@@ -635,7 +635,115 @@ function looksLikeNubank(lines) {
   );
 }
 
-// ---- Linhas genéricas de texto / PDF ----
+// ---- Itaú / extrato conta corrente PDF ----
+// Formato: tabela com colunas Data | Lançamentos | Descrição | Valor(R$) | Saldo(R$)
+// O pdfjs entrega cada linha da tabela como uma linha de texto, onde as colunas
+// estão separadas por espaço. Padrão real extraído:
+//   "23/12/2026 PIX RECEBIDO ANA TEREZA DE ANDRADE GOUVEA 1.000,00"
+//   "23/12/2026 PIX ENVIADO JOAO VITOR SIQUEIRA -15,00"
+//   "22/12/2026 159,06"   ← linha só de saldo, ignorar
+// Parar quando encontrar "Posição consolidada" ou "Posição Consolidada".
+
+const ITAU_DATE_RE  = /^(\d{2}\/\d{2}\/\d{4})\s+/;
+const ITAU_STOP_RE  = /posi[çc][ãa]o consolidada|limites|informações adicionais|aviso\b/i;
+// Tipos de lançamento conhecidos do Itaú (segunda coluna).
+const ITAU_TYPE_RE  = /^(PIX RECEBIDO|PIX ENVIADO|PIX DEVOLVIDO|COMPRA D[ÉE]BITO|PAGAMENTO DE PIX QR CODE|PAGAMENTO DE PIX|PAGAMENTO DE IMPOSTO|PAGAMENTO DE SEGURO|SAL[ÁA]RIO|ENTRADA DE PARCELAMENTO|ENTRADA|SA[ÍI]DA|RESGATE|SAÍDA|ENTRADA DE PARCELAMENTO|D[ÉE]BITO EM CONTA)\b/i;
+// Lançamentos que são aportes internos (cofrinhos/poupança automática) → ignorar.
+const ITAU_IGNORE_DESC_RE = /cofrinhos|aplic[\s.]?aut|poupan[çc]a autom[áa]tica/i;
+// Natureza pelo tipo de lançamento.
+const ITAU_CREDITO_TYPE_RE = /^(PIX RECEBIDO|PIX DEVOLVIDO|ENTRADA|SAL[ÁA]RIO|RESGATE)\b/i;
+const ITAU_DEBITO_TYPE_RE  = /^(PIX ENVIADO|COMPRA D[ÉE]BITO|PAGAMENTO|SA[ÍI]DA|SAÍDA|ENTRADA DE PARCELAMENTO|D[ÉE]BITO)\b/i;
+
+function parseItauLines(lines) {
+  const out = [];
+  let inMovimentacoes = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = normalizeText(lines[i]);
+    if (!line) continue;
+
+    // Para completamente em "Posição consolidada" e seções depois.
+    if (ITAU_STOP_RE.test(line)) break;
+
+    // Começa a capturar depois do cabeçalho "Lançamentos".
+    if (/^Lan[çc]amentos\s*$/.test(line) || /^Data\s+Lan[çc]amentos/.test(line)) {
+      inMovimentacoes = true;
+      continue;
+    }
+    // Ignora "Lançamentos futuros" e "Saídas futuras".
+    if (/futuros|futuras/i.test(line)) { inMovimentacoes = false; continue; }
+
+    if (!inMovimentacoes) continue;
+
+    // Linha só com data e saldo (sem tipo nem descrição): ignorar.
+    if (/^\d{2}\/\d{2}\/\d{4}\s+[\d.,]+$/.test(line)) continue;
+    // Linha de cabeçalho da tabela.
+    if (/^Data\s+Lan[çc]amentos/i.test(line)) continue;
+
+    const dm = line.match(ITAU_DATE_RE);
+    if (!dm) continue;
+
+    const date = (() => {
+      const [d, m, y] = dm[1].split('/');
+      return `${y}-${m}-${d}`;
+    })();
+
+    const rest = line.slice(dm[0].length).trim();
+    if (!rest) continue;
+
+    // Extrai tipo de lançamento do início do rest.
+    const typeMatch = rest.match(ITAU_TYPE_RE);
+    const txType = typeMatch ? typeMatch[0] : '';
+    const afterType = txType ? rest.slice(txType.length).trim() : rest;
+
+    // Extrai valor: último token que seja -?número,decimais
+    const valueMatch = afterType.match(/(-?\d{1,3}(?:\.\d{3})*,\d{2})$/);
+    if (!valueMatch) continue;
+
+    const rawValor = valueMatch[1];
+    const isNegative = rawValor.startsWith('-');
+    const valor = parseMoneyToken(rawValor.replace('-', ''));
+    if (!valor || valor.value <= 0) continue;
+
+    // Descrição: tudo entre o tipo e o valor, mais continuações de linha seguinte.
+    let descRaw = afterType.slice(0, afterType.lastIndexOf(rawValor)).trim();
+
+    // Se o tipo consumiu parte da descrição (ex: "ENTRADA DE PARCELAMENTO"),
+    // o afterType pode estar vazio. Nesse caso, usa o rest completo sem o valor.
+    if (!descRaw && txType) {
+      descRaw = rest.slice(0, rest.lastIndexOf(rawValor)).replace(txType, '').trim();
+    }
+    const descricao = cleanDescription(descRaw) || cleanDescription(txType) || 'Lançamento importado';
+    if (!descricao || descricao.length < 2) continue;
+
+    // Ignora aportes internos (cofrinhos, aplicação automática).
+    if (ITAU_IGNORE_DESC_RE.test(descricao)) continue;
+
+    // Natureza: sinal do valor tem prioridade; fallback pelo tipo.
+    let natureza;
+    if (isNegative) {
+      natureza = 'debito';
+    } else if (ITAU_CREDITO_TYPE_RE.test(txType)) {
+      natureza = 'credito';
+    } else if (ITAU_DEBITO_TYPE_RE.test(txType)) {
+      natureza = 'debito';
+    } else {
+      natureza = null;
+    }
+
+    out.push({ data: date, descricao, valor: valor.value, natureza });
+  }
+
+  return out;
+}
+
+function looksLikeItau(lines) {
+  const sample = lines.slice(0, 40).join(' ');
+  return /Extrato conta corrente/i.test(sample) ||
+         (/Lan[çc]amentos/i.test(sample) && /PIX RECEBIDO|PIX ENVIADO|COMPRA D[ÉE]BITO/i.test(sample));
+}
+
+
 // Cobre extratos em que a data vem numa linha e o valor em outra, além de
 // descrições que continuam na linha seguinte (comum em PDF de banco).
 function extractFromLines(lines) {
@@ -898,12 +1006,15 @@ export async function parseStatementFile(file) {
     const { lines, rawItems } = await pdfToLines(buffer);
     if (looksLikeNubank(lines)) {
       transactions = parseNubankLines(lines);
+    } else if (looksLikeItau(lines)) {
+      transactions = parseItauLines(lines);
     }
-    // Se ainda não achou nada, tenta com colunas separadas (PDF multi-coluna).
     if (!transactions.length) {
       const colLines = pdfItemsToColumnLines(rawItems);
       if (looksLikeNubank(colLines)) {
         transactions = parseNubankLines(colLines);
+      } else if (looksLikeItau(colLines)) {
+        transactions = parseItauLines(colLines);
       }
     }
     if (!transactions.length) {
@@ -966,6 +1077,9 @@ export function parseStatementText(text) {
   const pastedLines = trimmed.split(/\r?\n/);
   if (looksLikeNubank(pastedLines)) {
     return { transactions: dedupeTransactions(parseNubankLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
+  }
+  if (looksLikeItau(pastedLines)) {
+    return { transactions: dedupeTransactions(parseItauLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
   }
 
   const rows = csvToRows(trimmed);
