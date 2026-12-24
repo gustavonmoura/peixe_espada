@@ -743,9 +743,94 @@ function looksLikeItau(lines) {
          (/Lan[çc]amentos/i.test(sample) && /PIX RECEBIDO|PIX ENVIADO|COMPRA D[ÉE]BITO/i.test(sample));
 }
 
+// ---- Caixa Econômica Federal / extrato por período ----
+// Formato: tabela com colunas
+//   Data+Hora | Nr.Doc | Histórico/Complemento | Favorecido | CPF/CNPJ | Valor | Saldo
+// Padrão real extraído pelo pdfjs (linha única por transação):
+//   "02/02/2026 - 06:38:04 020638 PIX RECEBIDO Gustavo Nascimento ***.596.547*** 100,80 C 1141,50 C"
+//   "01/02/2026 - 23:18:54 012318 COMPRA CARTAO DEBITO Mp *anaclaralageme 100,80 D 1.040,70 C"
+// O sinal da transação é a letra C (crédito) ou D (débito) imediatamente após o valor.
+// Parar quando não houver mais datas no formato DD/MM/AAAA - HH:MM:SS.
+// Ignorar: SALDO DIA, CREDITO JUROS, CORRECAO MONETARIA, rodapé de telefones.
 
-// Cobre extratos em que a data vem numa linha e o valor em outra, além de
-// descrições que continuam na linha seguinte (comum em PDF de banco).
+const CAIXA_DATE_RE  = /^(\d{2})\/(\d{2})\/(\d{4})\s*[-–]\s*\d{2}:\d{2}/;
+// Valor seguido imediatamente de C ou D (crédito/débito).
+const CAIXA_VAL_RE   = /(\d{1,3}(?:\.\d{3})*,\d{2})\s+([CD])\b/g;
+const CAIXA_IGNORE_RE = /^(SALDO DIA|CREDITO JUROS|CORRECAO MONETARIA|ALO CAIXA|SAC CAIXA|OUVIDORIA|Pessoas com defici|JUROS$)/i;
+
+function parseCaixaLines(lines) {
+  const out = [];
+
+  for (const rawLine of lines) {
+    const line = normalizeText(rawLine);
+    if (!line) continue;
+
+    const dm = line.match(CAIXA_DATE_RE);
+    if (!dm) continue;
+
+    const date = `${dm[3]}-${dm[2]}-${dm[1]}`;
+
+    // Pega todos os pares valor+C/D da linha; o penúltimo é o valor da transação,
+    // o último é o saldo (que não nos interessa).
+    const valMatches = [...line.matchAll(CAIXA_VAL_RE)];
+    if (valMatches.length < 1) continue;
+
+    // O valor da transação é o penúltimo par (o último é o saldo do dia).
+    const txMatch = valMatches.length >= 2 ? valMatches[valMatches.length - 2] : valMatches[0];
+    const rawValor = txMatch[1];
+    const cdSign   = txMatch[2];
+
+    // "0,00 C" é linha de saldo do dia — ignora.
+    if (rawValor === '0,00') continue;
+
+    const tok = parseMoneyToken(rawValor);
+    if (!tok || tok.value <= 0) continue;
+
+    const natureza = cdSign === 'C' ? 'credito' : 'debito';
+
+    // Descrição: texto entre a data+nr.doc e o primeiro valor.
+    // Remove a data, horário e nr.doc do início.
+    const afterDate = line.replace(/^\d{2}\/\d{2}\/\d{4}\s*[-–]\s*\d{2}:\d{2}:\d{2}\s*/, '').trim();
+    const afterDoc  = afterDate.replace(/^\d{6}\s*/, '').trim();
+
+    // Histórico: texto até o início do par valor+CD.
+    const txStart = line.indexOf(txMatch[0]);
+    const rawFull = line.slice(0, txStart).trim();
+    const descFull = rawFull.replace(/^\d{2}\/\d{2}\/\d{4}\s*[-–]\s*\d{2}:\d{2}:\d{2}\s*\d*\s*/, '').trim();
+
+    // Histórico/Complemento é a primeira palavra-chave; Favorecido vem depois.
+    // Extrai o tipo (histórico) como o trecho até o próximo campo alfanumérico longo.
+    // Padrão: "PIX RECEBIDO Gustavo Nascimento ***..." → desc = "Gustavo Nascimento"
+    // Padrão: "COMPRA CARTAO DEBITO Mp *anaclaralageme" → desc = "Mp *anaclaralageme"
+    const historicos = /^(PIX RECEBIDO|PIX ENVIADO|PIX DEVOLVIDO|COMPRA CARTAO DEBITO|PAG BOLETO IBC|PAGAMENTO BOLETO|SAL[ÁA]RIO|ENTRADA|SA[ÍI]DA|CREDITO|DEBITO|RESGATE|APLICACAO|TED RECEBIDA|TED ENVIADA|TRANSFERENCIA)/i;
+    const histMatch = descFull.match(historicos);
+    let descricao;
+    if (histMatch) {
+      const afterHist = descFull.slice(histMatch[0].length).trim();
+      // Remove CPF/CNPJ mascarado.
+      descricao = cleanDescription(afterHist.replace(/\*{3}\.\d{3}\.\d{3}\*{3,}|\*{2}\d{3}\.\d{3}\/\d{4}-\*{3}/g, '').trim());
+    }
+    if (!descricao || descricao.length < 2) {
+      descricao = cleanDescription(descFull);
+    }
+    if (!descricao || descricao.length < 2) continue;
+
+    if (CAIXA_IGNORE_RE.test(descricao)) continue;
+
+    out.push({ data: date, descricao, valor: tok.value, natureza });
+  }
+
+  return out;
+}
+
+function looksLikeCaixa(lines) {
+  const sample = lines.slice(0, 20).join(' ');
+  return /Extrato por per[íi]odo/i.test(sample) ||
+    (/PIX RECEBIDO|PIX ENVIADO|COMPRA CARTAO DEBITO/i.test(sample) &&
+     /\d{2}\/\d{2}\/\d{4}\s*-\s*\d{2}:\d{2}/.test(sample));
+}
+
+
 function extractFromLines(lines) {
   const out = [];
   let pendingDate = null;
@@ -1006,6 +1091,8 @@ export async function parseStatementFile(file) {
     const { lines, rawItems } = await pdfToLines(buffer);
     if (looksLikeNubank(lines)) {
       transactions = parseNubankLines(lines);
+    } else if (looksLikeCaixa(lines)) {
+      transactions = parseCaixaLines(lines);
     } else if (looksLikeItau(lines)) {
       transactions = parseItauLines(lines);
     }
@@ -1013,6 +1100,8 @@ export async function parseStatementFile(file) {
       const colLines = pdfItemsToColumnLines(rawItems);
       if (looksLikeNubank(colLines)) {
         transactions = parseNubankLines(colLines);
+      } else if (looksLikeCaixa(colLines)) {
+        transactions = parseCaixaLines(colLines);
       } else if (looksLikeItau(colLines)) {
         transactions = parseItauLines(colLines);
       }
@@ -1077,6 +1166,9 @@ export function parseStatementText(text) {
   const pastedLines = trimmed.split(/\r?\n/);
   if (looksLikeNubank(pastedLines)) {
     return { transactions: dedupeTransactions(parseNubankLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
+  }
+  if (looksLikeCaixa(pastedLines)) {
+    return { transactions: dedupeTransactions(parseCaixaLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
   }
   if (looksLikeItau(pastedLines)) {
     return { transactions: dedupeTransactions(parseItauLines(pastedLines)), warnings: [], fileName: 'Texto colado' };
