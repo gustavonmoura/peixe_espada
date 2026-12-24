@@ -503,120 +503,132 @@ function extractFromRows(rows) {
 }
 
 // ---- Nubank / extrato estruturado por blocos de dia ----
-// Padrão: "DD MMM AAAA  Total de entradas/saídas  +/- VALOR"
-//         seguido de N linhas: "Tipo de transação   NOME - dados bancários   VALOR"
-// Queremos: dia, nome (até o primeiro " - " ou até fim), valor, natureza.
-const NUBANK_DATE_RE = /^(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+(\d{4})/i;
-const NUBANK_DAY_TOTAL_RE = /Total de (entradas|sa[íi]das)/i;
+// O pdfjs extrai cada coluna visual como uma linha de texto separada.
+// Estrutura real após extração linha a linha:
+//   "01 DEZ 2026"
+//   "Total de entradas"          → define natureza do bloco (credito)
+//   "+ 30,00"                    → totalizador do bloco — IGNORAR
+//   "Transferência recebida pelo Pix"   → tipo do lançamento
+//   "ISABELLY PEGO ALVES - •••.657.407-••"  → nome (pode vir em múltiplas linhas)
+//   "30,00"                      → valor isolado — fecha o lançamento
+
+const NUBANK_DATE_RE    = /^(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+(\d{4})\b/i;
+const NUBANK_TOTAL_RE   = /^Total de (entradas|sa[íi]das)\b/i;
+const NUBANK_TOTAL_VAL_RE = /^[+\-]\s*\d[\d.,]*$/; // "+30,00" ou "- 12,00" (totalizador)
+const NUBANK_VALUE_RE   = /^(\d{1,3}(?:\.\d{3})*,\d{2})$/; // valor sozinho na linha
+
 const NUBANK_TX_TYPE_RE =
-  /^(Transfer[eê]ncia\s+(recebida|enviada|Recebida)\s+(pelo\s+Pix|por\s+Pix)?|Compra\s+no\s+d[ée]bito\s+via\s+NuPay|Reembolso\s+recebido|Resgate\s+RDB|Aplica[çc][ãa]o\s+RDB|Pagamento\s+de\s+(parcela\s+de\s+empr[ée]stimo|fatura)|D[ée]bito\s+em\s+conta|Estorno\b)/i;
+  /^(Transfer\u00eancia\s+(recebida|enviada|Recebida)\b|Reembolso\s+recebido\b|Resgate\s+RDB\b|Aplica\u00e7\u00e3o\s+RDB\b|Pagamento\s+de\s+(parcela|fatura)\b|D\u00e9bito\s+em\s+conta\b|Estorno\b|Compra\s+no\s+d\u00e9bito\b)/i;
+
+// Linhas de dados bancários (agência, conta solta, rodapé, número longo).
 const NUBANK_JUNK_RE =
-  /^(Ag[eê]ncia|Conta[:\s]|CNPJ|CPF|\d{2}\.\d{3}\.\d{3}\/|Tem alguma d[úu]vida|Mande uma mensagem|Atendimento|Caso a solu|fale com|Extrato gerado|Nu Financeira|Nu Pagamentos|Asseguramos|N[ãa]o nos responsabili|O saldo l[íi]quido|\d{4,}-\d|^\d{1,4}-\d$|^\d{5,}$)/i;
+  /^(Ag[e\u00ea]ncia[:\s]|Conta[:\s]|\d{1,4}-\d|^\d{5,}$|\d{2}\.\d{3}\.\d{3}\/|CNPJ|CPF|Tem alguma|Mande uma|Atendimento|Caso a solu|fale com|Extrato gerado|Nu Financeira|Nu Pagamentos|Asseguramos|N\u00e3o nos|O saldo l\u00edquido|\(\d{3,4}\)|^\d{4,}-\d)/i;
 
-// Remove o prefixo do tipo de transação do nome (ex: "Transferência enviada pelo Pix NOME...")
-// e remove tudo a partir do primeiro " - " que inicia dados bancários.
-function extractNameFromDesc(raw) {
-  let stripped = normalizeText(raw);
-
-  // Remove prefixo de tipo de transação do início (quando vem junto com o nome na mesma linha).
-  stripped = stripped
-    .replace(/^Transfer[eê]ncia\s+(recebida|enviada|Recebida)\s+(pelo\s+Pix|por\s+Pix)?\s*/i, '')
+function extractNameOnly(raw) {
+  let s = normalizeText(raw);
+  // Remove prefixo do tipo de transação.
+  s = s
+    .replace(/^Transfer\u00eancia\s+(recebida|enviada|Recebida)\s+(pelo\s+Pix|por\s+Pix)?\s*/i, '')
     .replace(/^Reembolso\s+recebido\s+(pelo\s+Pix)?\s*/i, '')
-    .replace(/^Compra\s+no\s+d[ée]bito\s+via\s+NuPay\s*/i, 'NuPay ')
-    .replace(/^Pagamento\s+de\s+parcela\s+de\s+empr[ée]stimo\s*/i, 'Parcela de Empréstimo ')
-    .replace(/^Pagamento\s+de\s+fatura\s*/i, 'Pagamento de Fatura ')
-    .replace(/^D[ée]bito\s+em\s+conta\s*/i, 'Débito em Conta ')
-    .replace(/^Resgate\s+RDB\s*/i, 'Resgate RDB ')
-    .replace(/^Aplica[çc][ãa]o\s+RDB\s*/i, 'Aplicação RDB ')
-    .replace(/^Estorno\s*/i, 'Estorno ')
+    .replace(/^Compra\s+no\s+d\u00e9bito\s+via\s+NuPay\s*/i, 'NuPay ')
+    .replace(/^Pagamento\s+de\s+parcela\s+de\s+empr\u00e9stimo\s*/i, 'Parcela de Empr\u00e9stimo')
+    .replace(/^Pagamento\s+de\s+fatura\s*/i, 'Pagamento de Fatura')
+    .replace(/^D\u00e9bito\s+em\s+conta\s*/i, 'D\u00e9bito em conta')
+    .replace(/^Resgate\s+RDB\s*/i, 'Resgate RDB')
+    .replace(/^Aplica\u00e7\u00e3o\s+RDB\s*/i, 'Aplica\u00e7\u00e3o RDB')
+    .replace(/^Estorno\s*-?\s*/i, 'Estorno ')
     .trim();
+  // Corta no CNPJ ou CPF mascarado.
+  const cnpjIdx = s.search(/\s+-\s+[\d\u2022]{2,3}[.\d\u2022]{5,}[\/\d\u2022]{0,8}-[\d\u2022]{2,}/);
+  if (cnpjIdx > 0) return s.slice(0, cnpjIdx).trim();
+  // Corta no nome do banco.
+  const bankIdx = s.search(/\s+-\s+(BCO\b|BANCO\b|IT\u00c1U|CAIXA|BRADESCO|STONE\s|MERCADO PAGO|NU PAG|NEON\b|PICPAY|CLOUDWALK|FISERV|99PAY|INTER\b|SANTANDER|\w+\s+IP\s+S\.A\.|\w+\s+IP\s+LTDA)/i);
+  if (bankIdx > 0) return s.slice(0, bankIdx).trim();
+  return s;
+}
 
-  // Remove CNPJ embutido: "NOME - 12.345.678/0001-90 - BANCO ..."
-  const cnpjIdx = stripped.search(/\s+-\s+[\d•]{2,3}[.\d•]{5,}[/\d•]{0,8}-[\d•]{2,}/);
-  if (cnpjIdx > 0) return stripped.slice(0, cnpjIdx).trim();
-
-  // Sem CNPJ: corta no primeiro " - BANCO"
-  const bankIdx = stripped.search(/\s+-\s+(BCO|BANCO|ITAÚ|CAIXA|BRADESCO|STONE|MERCADO|NU PAG|NEON|PICPAY|CLOUDWALK|FISERV|99PAY|INTER|SANTANDER|\w+ IP\s+S\.A\.)/i);
-  if (bankIdx > 0) return stripped.slice(0, bankIdx).trim();
-
-  return stripped || raw.trim();
+function inferNaturezaFromType(txType) {
+  if (!txType) return null;
+  if (/recebid|Recebida|Reembolso recebido|Resgate RDB/i.test(txType)) return 'credito';
+  if (/enviad|Aplica\u00e7\u00e3o RDB|Pagamento|D\u00e9bito|Compra/i.test(txType)) return 'debito';
+  return null;
 }
 
 function parseNubankLines(lines) {
   const out = [];
   let currentDate = null;
-  let currentNatureza = null;
-  let currentTxType = null;
-  let pendingName = null;
+  let blockNat    = null;   // natureza do bloco (Total de entradas/saídas)
+  let txType      = null;   // tipo do lançamento atual
+  let nameParts   = [];     // partes do nome antes do valor
 
-  const pushIfValid = (name, valor, natureza, date) => {
-    if (!name || !valor || !date) return;
-    // Natureza pode ser deduzida do tipo de transação mesmo sem bloco de total:
-    // "recebida/Recebida" → entrada; "enviada" → saída.
-    let nat = natureza;
-    if (!nat) {
-      if (/recebid|recebida/i.test(name)) nat = 'credito';
-      else if (/enviad|enviada/i.test(name)) nat = 'debito';
-    }
-    const descricao = extractNameFromDesc(name);
-    if (!descricao || descricao.length < 2) return;
-    out.push({ data: date, descricao, valor, natureza: nat });
+  const flush = (valor) => {
+    if (!currentDate || !valor) { nameParts = []; txType = null; return; }
+    const rawName = nameParts.join(' ').trim() || txType || 'Lan\u00e7amento importado';
+    const name = extractNameOnly(rawName);
+    if (!name || name.length < 2) { nameParts = []; txType = null; return; }
+    const natureza = blockNat || inferNaturezaFromType(txType) || inferNaturezaFromType(rawName);
+    out.push({ data: currentDate, descricao: name, valor, natureza });
+    nameParts = [];
+    txType    = null;
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = normalizeText(lines[i]);
+  for (const rawLine of lines) {
+    const line = normalizeText(rawLine);
     if (!line) continue;
 
-    if (NUBANK_JUNK_RE.test(line)) { currentTxType = null; pendingName = null; continue; }
+    // Junk: agência, conta solta, rodapé, número longo.
+    if (NUBANK_JUNK_RE.test(line)) continue;
 
-    const dateMatch = line.match(NUBANK_DATE_RE);
-    if (dateMatch) {
-      const day = dateMatch[1].padStart(2, '0');
-      const month = String(MESES_PT_CURTO[dateMatch[2].toLowerCase()] || 1).padStart(2, '0');
-      currentDate = `${dateMatch[3]}-${month}-${day}`;
-      currentNatureza = null; currentTxType = null; pendingName = null;
+    // Nova data.
+    const dm = line.match(NUBANK_DATE_RE);
+    if (dm) {
+      flush(null);
+      const month = String(MESES_PT_CURTO[dm[2].toLowerCase()] || 1).padStart(2, '0');
+      currentDate = `${dm[3]}-${month}-${dm[1].padStart(2, '0')}`;
+      blockNat = null; txType = null; nameParts = [];
       continue;
     }
 
     if (!currentDate) continue;
 
-    if (NUBANK_DAY_TOTAL_RE.test(line)) {
-      currentNatureza = /entradas/i.test(line) ? 'credito' : 'debito';
-      currentTxType = null; pendingName = null;
+    // Totalizador de bloco.
+    if (NUBANK_TOTAL_RE.test(line)) {
+      flush(null);
+      blockNat = /entradas/i.test(line) ? 'credito' : 'debito';
+      txType = null; nameParts = [];
       continue;
     }
 
+    // Valor do totalizador "+30,00" ou "- 12,00": descarta.
+    if (NUBANK_TOTAL_VAL_RE.test(line)) continue;
+
+    // Valor isolado: fecha o lançamento pendente.
+    const vm = line.match(NUBANK_VALUE_RE);
+    if (vm) {
+      const tok = parseMoneyToken(vm[1]);
+      if (tok && tok.value > 0) { flush(tok.value); continue; }
+    }
+
+    // Tipo de transação: inicia novo lançamento.
     if (NUBANK_TX_TYPE_RE.test(line)) {
-      pendingName = null;
-      currentTxType = line; // guarda original para detectar natureza depois se necessário
+      flush(null);
+      txType    = line;
+      nameParts = [];
       continue;
     }
 
-    const valueMatch = line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*$/);
-    if (valueMatch) {
-      const valor = parseMoneyToken(valueMatch[1]);
-      if (valor && valor.value > 0) {
-        const beforeValue = line.slice(0, line.lastIndexOf(valueMatch[1])).trim();
-        let name = pendingName
-          ? `${pendingName} ${beforeValue}`.trim()
-          : beforeValue || currentTxType || 'Lançamento importado';
-        if (!beforeValue && !pendingName) name = currentTxType || 'Lançamento importado';
-        pushIfValid(name, valor.value, currentNatureza, currentDate);
-        pendingName = null; currentTxType = null;
-        continue;
-      }
-    }
-
-    if (/[a-zA-ZÀ-ú]{3,}/.test(line) && !/^\d{3,}/.test(line) && !NUBANK_JUNK_RE.test(line)) {
-      pendingName = pendingName ? `${pendingName} ${line}`.trim().slice(0, 120) : line;
+    // Qualquer linha com letras: parte do nome/empresa.
+    if (/[a-zA-Z\u00C0-\u00FA]{2,}/.test(line) && !/^\d{3,}/.test(line)) {
+      nameParts.push(line);
     }
   }
 
+  flush(null);
   return out;
 }
 
 function looksLikeNubank(lines) {
-  const sample = lines.slice(0, 40).join(' ');
+  const sample = lines.slice(0, 60).join(' ');
   return (
     /Total de entradas|Total de sa[íi]das/i.test(sample) &&
     /\d{1,2}\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+\d{4}/i.test(sample)
